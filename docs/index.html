@@ -526,10 +526,11 @@ function scores(proj) {
 
 /* ============ Gemini (필요할 때만) ============ */
 const gmOn = () => !!CFG.gmKey;
-const GM_DEFAULT = 'gemini-3.5-flash-lite';
+const GM_DEFAULT = 'gemini-flash-lite-latest';
 async function gemini(prompt, schema) {
   if (!gmOn()) throw new Error('설정에서 Gemini API 키를 먼저 넣어 주세요');
-  const model = (CFG.gmModel || GM_DEFAULT).replace(/^models\//, '');
+  let model = (CFG.gmModel || GM_DEFAULT).replace(/^models\//, '');
+  if (/tts|image|banana|audio|live|embedding/i.test(model)) model = GM_DEFAULT;   // 글을 못 쓰는 모델이 골라져 있으면 기본값으로
   const cfg = { temperature: 0.1, responseMimeType: 'application/json' };
   if (schema) cfg.responseSchema = schema;
   for (let a = 0; ; a++) {
@@ -552,7 +553,7 @@ async function gmModels() {
   const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': CFG.gmKey.trim() } });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
-  return (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name)).map(m => ({ id: m.name.replace('models/', ''), name: m.displayName || m.name }));
+  return (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name) && !/tts|image|banana|audio|live|embedding|veo|imagen|robotics|computer-use|customtools|native/i.test(m.name + ' ' + (m.displayName || ''))).map(m => ({ id: m.name.replace('models/', ''), name: m.displayName || m.name }));
 }
 const QUERY_SCHEMA = { type: 'OBJECT', properties: {
   pubmed: { type: 'STRING', description: 'PubMed search string using [tiab] and [mh] field tags, AND/OR/parentheses' },
@@ -1083,7 +1084,7 @@ document.addEventListener('click', async e => {
     case 'closeModal': $('#modal').hidden = true; break;
     case 'loadModels': {
       CFG.gmKey = $('#s_gmKey').value.trim();
-      try { const ms = await gmModels(); const cur = CFG.gmModel || ''; $('#s_gmModel').innerHTML = ms.map(m => `<option value="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${esc(m.name)} (${esc(m.id)})</option>`).join(''); toast(ms.length + '개 모델'); } catch (err) { toast('불러오기 실패: ' + err.message, 6000); }
+      try { const ms = await gmModels(); const cur = ms.some(m => m.id === CFG.gmModel) ? CFG.gmModel : (ms.find(m => m.id === GM_DEFAULT) || ms.find(m => /flash-lite/.test(m.id)) || ms[0] || {}).id; $('#s_gmModel').innerHTML = ms.map(m => `<option value="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${m.id === GM_DEFAULT ? '추천 · ' : ''}${esc(m.name)} (${esc(m.id)})</option>`).join(''); toast(ms.length + '개 모델'); } catch (err) { toast('불러오기 실패: ' + err.message, 6000); }
       break;
     }
     case 'saveSettings': {
