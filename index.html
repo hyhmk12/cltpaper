@@ -526,17 +526,27 @@ function scores(proj) {
 
 /* ============ Gemini (필요할 때만) ============ */
 const gmOn = () => !!CFG.gmKey;
-async function gemini(prompt) {
+const GM_DEFAULT = 'gemini-3.5-flash-lite';
+async function gemini(prompt, schema) {
   if (!gmOn()) throw new Error('설정에서 Gemini API 키를 먼저 넣어 주세요');
-  const model = (CFG.gmModel || 'gemini-2.5-flash').replace(/^models\//, '');
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': CFG.gmKey.trim() },
-    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } })
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(r.status === 429 ? '무료 사용량을 잠시 초과했어요. 1분 뒤 다시 시도하세요' : (j.error?.message || 'HTTP ' + r.status));
-  const txt = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').replace(/^\s*```(json)?/, '').replace(/```\s*$/, '');
-  try { return JSON.parse(txt); } catch (e) { throw new Error('AI 답을 읽지 못했어요'); }
+  const model = (CFG.gmModel || GM_DEFAULT).replace(/^models\//, '');
+  const cfg = { temperature: 0.1, responseMimeType: 'application/json' };
+  if (schema) cfg.responseSchema = schema;
+  for (let a = 0; ; a++) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': CFG.gmKey.trim() },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: cfg })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) {
+      const txt = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').replace(/^\s*```(json)?/, '').replace(/```\s*$/, '');
+      try { return JSON.parse(txt); } catch (e) { throw new Error('AI 답을 읽지 못했어요'); }
+    }
+    if ([429, 500, 503].includes(r.status) && a < 3) {   // 무료 분당 한도 → 기다렸다가 다시
+      const w = 15 * (a + 1); prog(`Gemini 무료 사용량 한도 — ${w}초 기다렸다가 다시 시도해요…`); await sleep(w * 1000); continue;
+    }
+    throw new Error(r.status === 429 ? '무료 사용량을 초과했어요. 잠시 뒤 다시 시도하세요' : (j.error?.message || 'HTTP ' + r.status));
+  }
 }
 async function gmModels() {
   const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': CFG.gmKey.trim() } });
@@ -544,75 +554,137 @@ async function gmModels() {
   if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
   return (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name)).map(m => ({ id: m.name.replace('models/', ''), name: m.displayName || m.name }));
 }
+const QUERY_SCHEMA = { type: 'OBJECT', properties: {
+  pubmed: { type: 'STRING', description: 'PubMed search string using [tiab] and [mh] field tags, AND/OR/parentheses' },
+  text: { type: 'STRING', description: 'English boolean query for OpenAlex / Europe PMC: quoted phrases, AND, OR, parentheses only, no field tags, under 400 characters' },
+  terms: { type: 'ARRAY', items: { type: 'STRING' }, description: 'synonyms and MeSH terms that were added' },
+  explain: { type: 'STRING', description: 'Korean, 2-3 sentences: how the query was built' } }, required: ['pubmed', 'text', 'terms', 'explain'] };
 async function aiQuery(p, form) {
-  return gemini(`너는 의학·보건·사회과학 분야의 체계적 문헌검색 전문가다. 아래 연구 프로젝트에 맞는 검색식을 만들어라.
-프로젝트 이름: ${form.name}
-목적: ${form.purpose === 'review' ? '종설/리뷰 작성' : '새 논문 모니터링'}
-키워드: ${form.keywords}
-설명:
-${form.description}
-현재 PubMed 검색식: ${form.query || '(없음)'}
+  const r = await gemini(`너는 의학 사서다. 아래 연구자의 키워드와 연구 설명으로 검색식을 만들어라.
+- pubmed: 개념별로 묶어 괄호와 AND 로 연결하고, 각 개념 안에서는 동의어 · 약어 · 철자 변형 · 관련 MeSH 를 OR 로 연결하라.
+  자유어는 [tiab], MeSH 는 [mh] 태그를 붙여라. 너무 넓거나(수만 건) 너무 좁지 않게.
+  키워드가 한국어면 영어로 바꿔서 써라. 설명에 '제한 없음'처럼 적힌 조건은 넣지 마라.
+  특정 자료(예: 국가 조사 이름)가 있으면 정식 영문명 · 약어 · 웹조사 명칭을 모두 넣어라.
+- text: 같은 개념으로 OpenAlex · Europe PMC 용 영어 불리언 검색식 (따옴표 구문, AND, OR, 괄호만. 필드 태그 금지).
+- explain: 한국어 2~3문장으로 검색식을 어떻게 만들었는지.
 
-요구사항:
-- pubmed: PubMed 검색식. 개념마다 MeSH([mh])와 자유어([tiab])를 OR로 묶고, 개념끼리 AND로 연결. 설명에 "제한 없음"처럼 적힌 조건은 넣지 말고, 지나치게 좁히지 말 것.
-- text: OpenAlex·Europe PMC에서 쓸 영어 불리언 검색식. 따옴표 구문, AND, OR, 괄호만 쓰고 필드 태그는 쓰지 말 것. 400자 이내.
-- explain: 검색식 구성을 한국어 2~4문장으로 설명.
-JSON으로만 답하라: {"pubmed":"...","text":"...","explain":"..."}`);
+프로젝트 이름: ${form.name}
+목적: ${form.purpose === 'review' ? '종설·리뷰 작성' : '새 논문 모니터링'}
+키워드: ${form.keywords}
+연구 설명: ${form.description}
+판단 기준: ${form.criteria || '(없음)'}
+현재 PubMed 검색식: ${form.query || '(없음)'}`, QUERY_SCHEMA);
+  r.pubmed = String(r.pubmed || '').trim(); r.text = String(r.text || '').trim();
+  return r;
 }
-const CMP = [['question', '연구 질문'], ['population', '대상'], ['data', '자료'], ['method', '방법'], ['variables', '변수'], ['results', '결과']];
+const CMP = [['question', '연구 질문'], ['population', '연구 대상'], ['data', '데이터'], ['variables', '주요 변수'], ['method', '분석 방법'], ['results', '연구 결과']];
+const PAPER_SCHEMA = { type: 'OBJECT', properties: {
+  score: { type: 'INTEGER', description: '0-100 relevance to the registered project' },
+  verdict: { type: 'STRING', enum: ['high', 'medium', 'low'] },
+  comparison: { type: 'OBJECT', properties: Object.fromEntries(CMP.map(([k]) => [k, { type: 'OBJECT', properties: {
+    judgement: { type: 'STRING', enum: ['유사', '다름', '일부 겹침', '확인 필요', '해당 없음'] },
+    note: { type: 'STRING', description: 'Korean, one short sentence' },
+    evidence: { type: 'STRING', description: 'Exact quote copied from the abstract, or empty' } }, required: ['judgement', 'note', 'evidence'] }])), required: CMP.map(([k]) => k) },
+  summary_ko: { type: 'STRING', description: 'Korean 1-2 sentence summary of the paper' },
+  opinion_ko: { type: 'STRING', description: 'Korean advice to the researcher: why relevant or not, what to check' } },
+  required: ['score', 'verdict', 'comparison', 'summary_ko', 'opinion_ko'] };
+function feedbackExamples(pid) {
+  const ps = papersOf(pid).sort((a, b) => (b.u || 0) - (a.u || 0));
+  const bad = ps.filter(p => p.label === 0).slice(0, 5), good = ps.filter(p => p.label === 1 || p.starred).slice(0, 5);
+  const items = ps.filter(p => p.humanItems && Object.values(p.humanItems).some(v => v)).slice(0, 5);
+  const ko = Object.fromEntries(CMP);
+  let out = '';
+  if (bad.length) out += "[연구자가 '관련 없음' 으로 표시한 논문 — 비슷한 논문은 점수를 낮춰라]\n" + bad.map(p => '- ' + p.title).join('\n') + '\n';
+  if (good.length) out += "[연구자가 '관련 있음' 으로 표시한 논문 — 비슷한 논문은 점수를 높여라]\n" + good.map(p => '- ' + p.title).join('\n') + '\n';
+  if (items.length) out += '[연구자가 항목별로 직접 판단한 예 — + 는 내 연구와 맞는 점, − 는 안 맞는 점. 같은 항목 판단에 참고하라]\n'
+    + items.map(p => `- ${p.title}: ` + Object.entries(p.humanItems).filter(([, v]) => v).map(([k, v]) => `${ko[k] || k} ${v > 0 ? '+' : '−'}`).join(', ')).join('\n') + '\n';
+  return out;
+}
 async function aiPaper(proj, p) {
   if (!p.abstract && p.pmid) await fillMeta([p]);
-  const r = await gemini(`너는 연구자의 문헌검토를 돕는 조교다. 아래 연구 프로젝트를 기준으로 논문을 평가하라.
-[프로젝트]
-이름: ${proj.name}
-키워드: ${proj.keywords || ''}
-설명: ${proj.description || ''}
+  const r = await gemini(`너는 보건학 연구자의 문헌 검토 보조자다. 아래 [내 연구 프로젝트]와 [새 논문]을 비교해 관련성을 판단하라.
 
-[논문]
+규칙:
+- score 는 0~100. 80 이상 = 내 연구와 직접 관련(같은 자료·주제), 50~79 = 부분 관련, 50 미만 = 관련 낮음.
+- 프로젝트의 포함/제외 기준을 반드시 적용하라.
+- comparison 6항목(연구 질문 · 대상 · 데이터 · 주요 변수 · 분석 방법 · 결과)마다 판단과 짧은 한국어 설명을 써라.
+- evidence 에는 반드시 초록에서 그대로 복사한 영어 문장 일부(10~25 단어)만 넣어라. 초록에 근거가 없으면 빈 문자열.
+- 추측하지 마라. 초록에 없는 정보는 '확인 필요'.
+- 유사하다는 것은 표절이나 중복 확정이 아니다. 판단의 근거만 제시하라.
+
+[내 연구 프로젝트]
+${proj.name}
+키워드: ${proj.keywords || ''}
+${proj.description || ''}
+판단 기준: ${proj.criteria || '(없음)'}
+
+${feedbackExamples(proj.id)}
+[새 논문]
 제목: ${p.title}
 저널: ${p.journal || ''} (${p.year || ''})
-초록: ${p.abstract || '(초록 없음)'}
-
-JSON으로만 답하라:
-{"score": 0~100 정수(프로젝트와의 관련성),
- "summary": "한국어 1~2문장 요약",
- "opinion": "이 프로젝트에서 이 논문을 어떻게 쓰면 좋을지 한국어 1~2문장",
- "comparison": {"question":항목,"population":항목,"data":항목,"method":항목,"results":항목}}
-항목 = {"judgement":"같음|비슷함|일부 겹침|다름|정보 없음","note":"한국어 한 문장","evidence":"근거가 된 초록 문장을 원문 그대로(없으면 빈 문자열)"}
-초록에 없는 내용은 지어내지 말 것.`);
-  const n = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
-  const abs = n(p.abstract);
-  for (const [k] of CMP) { const c = r.comparison?.[k]; if (c) c.evidence_verified = !c.evidence || abs.includes(n(c.evidence).replace(/\.$/, '')); }
-  p.ai = { summary: r.summary || '', opinion: r.opinion || '', comparison: r.comparison || {}, at: new Date().toISOString() };
+초록:
+${p.abstract || '(초록 없음)'}`, PAPER_SCHEMA);
+  const n = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/^[ ."']+|[ ."']+$/g, '');
+  const abs = n(p.abstract), bad = [];
+  for (const [k] of CMP) { const c = r.comparison?.[k]; if (!c) continue; const ev = n(c.evidence); c.evidence_verified = !ev || abs.includes(ev) || abs.includes(ev.slice(0, 60)); if (!c.evidence_verified) bad.push(k); }
+  p.ai = { summary: r.summary_ko || '', opinion: r.opinion_ko || '', verdict: r.verdict || '', comparison: r.comparison || {}, evidence_problems: bad, at: new Date().toISOString() };
   if (Number.isFinite(+r.score)) p.aiScore = Math.max(0, Math.min(100, Math.round(+r.score)));
   touch(p);
 }
 
 /* ============ 레퍼런스 형식 ============ */
-const STYLES = { vancouver: 'Vancouver (NLM)', ama: 'AMA 11판', apa: 'APA 7판', bibtex: 'BibTeX', ris: 'RIS (EndNote·Zotero)' };
+const STYLES = { ama: 'AMA 11판', vancouver: 'Vancouver (NLM)', apa: 'APA 7판', chicago: 'Chicago (저자-연도)', harvard: 'Harvard', bibtex: 'BibTeX', ris: 'RIS (EndNote·Zotero)' };
+const ALPHA = new Set(['apa', 'chicago', 'harvard']);   // 첫 저자 성 알파벳순이 규칙인 형식
 const inits = a => a.initials || String(a.first || '').split(/[\s-]+/).filter(Boolean).map(w => w[0].toUpperCase()).join('');
-const endDot = s => { s = String(s || '').trim(); return /[.?!]$/.test(s) ? s : s + '.'; };
+const endDot = s => { s = String(s || '').trim().replace(/\.+$/, ''); return /[?!]$/.test(s) ? s : s + '.'; };
+const noDot = s => String(s || '').trim().replace(/\.+$/, '');
+const pagesFull = p => { const m = /^([A-Za-z]*)(\d+)-([A-Za-z]*)(\d+)$/.exec(p || ''); if (!m || m[4].length >= m[2].length) return p || ''; const a = m[2], b = m[4]; return `${m[1]}${a}-${m[3] || m[1]}${a.slice(0, a.length - b.length)}${b}`; };
+const pagesShort = p => { const m = /^(\d+)-(\d+)$/.exec(p || ''); if (!m || m[1].length !== m[2].length) return p || ''; const a = m[1], b = m[2]; let i = 0; while (i < a.length - 1 && a[i] === b[i]) i++; return `${a}-${b.slice(i)}`; };
+const dash = p => String(p || '').replace(/-/g, '–');
+const SMALL = new Set('a an the and or but of in on for to at by with from as nor vs'.split(' '));
+const titleCase = s => String(s || '').split(' ').map((w, i) => (w.length > 1 && w === w.toUpperCase()) ? w : (i && SMALL.has(w.toLowerCase()) ? w.toLowerCase() : w.slice(0, 1).toUpperCase() + w.slice(1))).join(' ');
+const dotted = a => { const f = a.first || ''; if (f.includes('-')) return f.split(/\s+/).filter(Boolean).map(w => w.split('-').filter(Boolean).map(x => x[0] + '.').join('-')).join(' '); return inits(a).split('').map(c => c + '.').join(' '); };
+const J = parts => ({ t: parts.map(x => typeof x === 'string' ? x : x.i).join(''), h: parts.map(x => typeof x === 'string' ? esc(x) : `<i>${esc(x.i)}</i>`).join('') });
 function fmtRef(p, style) {
   const A = p.authors || [], j = p.journalAbbr || p.journal || '', vol = p.volume || '', iss = p.issue || '', pg = p.pages || '', y = p.year || '';
-  const doi = p.doi || '';
-  if (style === 'vancouver' || style === 'ama') {
-    const nm = a => a.collective || `${a.last} ${inits(a)}`.trim();
-    const lim = style === 'ama' ? 3 : 6;
-    const au = A.length > 6 ? A.slice(0, lim).map(nm).join(', ') + ', et al' : A.map(nm).join(', ');
-    const vi = vol + (iss ? `(${iss})` : '') + (pg ? ':' + pg : '');
-    const date = style === 'vancouver' ? y + (p.month ? ' ' + p.month : '') : y;
-    const tail = `${date}${vi ? ';' + vi : ''}.${doi ? ' doi:' + doi : ''}`;
-    const jj = style === 'ama' ? `<i>${esc(j)}</i>` : esc(j);
-    return { t: `${au ? au + '. ' : ''}${endDot(p.title)} ${j}. ${tail}`, h: `${esc(au ? au + '. ' : '')}${esc(endDot(p.title))} ${jj}. ${esc(tail)}` };
+  const doi = p.doi || '', jFull = titleCase(p.journal || p.journalAbbr || '');
+  const amaAu = keep => { const au = A.map(a => a.collective || `${a.last} ${inits(a)}`.trim()); return au.length > 6 ? au.slice(0, keep).join(', ') + ', et al' : au.join(', '); };
+  if (style === 'ama') {   // Smith AB, Kim J. Title. J Abbr. 2024;178(3):123-130. doi:10.x
+    const parts = [amaAu(3) + '. ', endDot(p.title) + ' ', { i: j }, '. '];
+    parts.push(vol ? `${y};${vol}${iss ? `(${iss})` : ''}${pg ? ':' + pagesFull(pg) : ''}.` : `${y}.`);
+    if (doi) parts.push(` doi:${doi}`);
+    return J(parts);
   }
-  if (style === 'apa') {
-    const nm = a => a.collective || `${a.last}, ${inits(a).split('').map(c => c + '.').join(' ')}`.replace(/, $/, '');
-    const L = A.length > 20 ? [...A.slice(0, 19).map(nm), '… ' + nm(A[A.length - 1])] : A.map(nm);
-    const au = L.length > 1 ? L.slice(0, -1).join(', ') + ', & ' + L[L.length - 1] : (L[0] || '');
-    const jn = p.journal || j;
-    const vi = (vol ? `, ${vol}` : '') + (iss ? `(${iss})` : '') + (pg ? `, ${pg}` : '');
-    const d = doi ? ` https://doi.org/${doi}` : '';
-    return { t: `${au} (${y || 'n.d.'}). ${endDot(p.title)} ${jn}${vi}.${d}`, h: `${esc(au)} (${esc(y || 'n.d.')}). ${esc(endDot(p.title))} <i>${esc(jn)}</i>${vol ? `, <i>${esc(vol)}</i>` : ''}${esc((iss ? `(${iss})` : '') + (pg ? `, ${pg}` : ''))}.${esc(d)}` };
+  if (style === 'vancouver') {   // Smith AB, Kim J. Title. J Abbr. 2024 Mar;178(3):123-30. doi: 10.x
+    const loc = (vol ? ';' + vol : '') + (iss ? `(${iss})` : '') + (pg ? ':' + pagesShort(pg) : '');
+    return J([`${amaAu(6)}. ${endDot(p.title)} ${j}. ${y}${p.month ? ' ' + p.month : ''}${loc}.` + (doi ? ` doi: ${doi}` : '')]);
+  }
+  if (style === 'apa') {   // Smith, A. B., & Kim, J. (2024). Title. Journal, 178(3), 123–130. https://doi.org/x
+    const N = A.map(a => a.collective || `${a.last}, ${dotted(a)}`.trim().replace(/,$/, ''));
+    const au = N.length > 20 ? N.slice(0, 19).join(', ') + ', . . . ' + N[N.length - 1] : N.length > 1 ? N.slice(0, -1).join(', ') + ', & ' + N[N.length - 1] : (N[0] || '');
+    const parts = [au + (au.endsWith('.') ? ' ' : '. '), `(${y || 'n.d.'}). `, endDot(p.title) + ' ', { i: jFull }];
+    if (vol) { parts.push(', ', { i: vol }); if (iss) parts.push(`(${iss})`); }
+    if (pg) parts.push(', ' + dash(pagesFull(pg)));
+    parts.push('.'); if (doi) parts.push(' https://doi.org/' + doi);
+    return J(parts);
+  }
+  if (style === 'chicago') {   // Smith, Anne B., and Jin Kim. 2024. "Title." Journal 178 (3): 123–30. https://doi.org/x.
+    const N = A.map((a, i) => a.collective || (i === 0 ? `${a.last}, ${a.first || dotted(a)}` : `${a.first || dotted(a)} ${a.last}`));
+    const s = N.length > 10 ? N.slice(0, 7).join(', ') + ', et al.' : N.length > 1 ? N.slice(0, -1).join(', ') + ', and ' + N[N.length - 1] : (N[0] || '');
+    const parts = [s + (s.endsWith('.') ? '' : '.') + ` ${y}. `, `“${noDot(p.title)}.” `, { i: jFull }];
+    if (vol) parts.push(` ${vol}` + (iss ? ` (${iss})` : ''));
+    if (pg) parts.push(`: ${dash(pg)}`);
+    parts.push('.'); if (doi) parts.push(` https://doi.org/${doi}.`);
+    return J(parts);
+  }
+  if (style === 'harvard') {   // Smith, A.B., Kim, J. and Lee, C. (2024) 'Title', Journal, 178(3), pp. 123–130. doi:10.x.
+    const N = A.map(a => a.collective || `${a.last}, ${inits(a).split('').map(c => c + '.').join('')}`);
+    const s = N.length >= 4 ? N[0] + ' et al.' : N.length > 1 ? N.slice(0, -1).join(', ') + ' and ' + N[N.length - 1] : (N[0] || '');
+    const parts = [`${s} (${y}) `, `‘${noDot(p.title)}’, `, { i: jFull }];
+    if (vol) parts.push(`, ${vol}` + (iss ? `(${iss})` : ''));
+    if (pg) parts.push(`, pp. ${dash(pagesFull(pg))}`);
+    parts.push('.'); if (doi) parts.push(` doi:${doi}.`);
+    return J(parts);
   }
   if (style === 'bibtex') {
     const key = ((A[0]?.last || A[0]?.collective || 'ref').replace(/[^A-Za-z]/g, '') + y) || 'ref';
@@ -625,8 +697,23 @@ function fmtRef(p, style) {
   const t = L.map(([k, v]) => `${k}  - ${v}`).join('\n');
   return { t, h: esc(t).replace(/\n/g, '<br>') };
 }
-const refMissing = p => [!(p.authors || []).length && '저자', !(p.journalAbbr || p.journal) && '저널', !p.year && '연도', !p.volume && '권', !p.pages && '쪽'].filter(Boolean);
+// 꼭 필요한데 빈 항목. 권 · 쪽은 DOI 도 없을 때만 (온라인 선공개 논문은 DOI 로 충분)
+const refMissing = p => [!(p.authors || []).length && '저자', !p.title && '제목', !(p.journalAbbr || p.journal) && '저널', !/^\d{4}$/.test(String(p.year || '')) && '연도',
+  !p.doi && !p.volume && '권', !p.doi && !p.pages && '쪽'].filter(Boolean);
 const refsOf = pid => papersOf(pid).filter(p => p.starred).sort((a, b) => (a.refPos ?? 1e9) - (b.refPos ?? 1e9) || String(a.starAt || '').localeCompare(b.starAt || ''));
+const firstAuthor = p => String(p.authors?.[0]?.last || p.authors?.[0]?.collective || p.title || '').toLowerCase();
+const refsShown = pid => { const L = refsOf(pid); return ALPHA.has(UI.refStyle) ? L.slice().sort((a, b) => firstAuthor(a).localeCompare(firstAuthor(b)) || String(a.year).localeCompare(String(b.year))) : L; };
+// 사용자가 입력한 저자 'Smith AB; Kim J; WHO Study Group' → 구조
+function parseAuthors(s) {
+  return String(s || '').split(/;|\n/).map(x => x.trim()).filter(Boolean).map(part => {
+    let m = /^(.+?)\s+([A-Z]{1,4})$/.exec(part);
+    if (m) return { last: m[1], first: '', initials: m[2] };
+    if (part.includes(',')) { const [last, first] = part.split(/,(.*)/).map(x => (x || '').trim()); return { last, first, initials: first.split(/[\s-]+/).filter(Boolean).map(w => w[0].toUpperCase()).join('') }; }
+    return { collective: part };
+  });
+}
+const authorsText = p => (p.authors || []).map(a => a.collective || `${a.last} ${inits(a)}`.trim()).join('; ');
+const EDIT_FIELDS = [['authors', '저자 (Smith AB; Kim J)'], ['title', '제목'], ['journal', '저널 정식 이름'], ['journalAbbr', '저널 약어'], ['year', '연도'], ['month', '월'], ['volume', '권'], ['issue', '호'], ['pages', '쪽 (123-130)'], ['doi', 'DOI']];
 
 /* ============ 가져오기 ============ */
 function parseLegacyAuthors(s) {
@@ -637,9 +724,9 @@ function importLegacy(L) {
   for (const e of L.projects || []) {
     const P = e.project, c = P.current || {}, pid = 'L' + P.id;
     if (!DB.projects[pid]) {
-      DB.projects[pid] = touch({ id: pid, name: (P.name || '').trim(), purpose: P.purpose || 'monitor', keywords: c.keywords || '', description: c.description || '', query: c.query || '', textQuery: '',
+      DB.projects[pid] = touch({ id: pid, name: (P.name || '').trim(), purpose: P.purpose || 'monitor', keywords: c.keywords || '', description: c.description || '', criteria: c.criteria || '', query: c.query || '', textQuery: '',
         sources: { pubmed: true, openalex: false, europepmc: false }, firstMax: 200, lastRun: P.last_run_date || null, createdAt: P.created_at || new Date().toISOString(),
-        history: (P.versions || []).map(v => ({ at: v.created_at, keywords: v.keywords, description: v.description, query: v.query, textQuery: '', note: v.change_note || '' })) });
+        history: (P.versions || []).map(v => ({ at: v.created_at, keywords: v.keywords, description: v.description, criteria: v.criteria || '', query: v.query, textQuery: '', note: v.change_note || '' })) });
     }
     const refs = new Map((e.refs?.items || []).map(r => [String(r.pmid), r]));
     for (const pg of e.pages || []) for (const it of pg.items || []) {
@@ -650,8 +737,8 @@ function importLegacy(L) {
         year: String(f.year || it.pub_year || ''), month: f.month || '', volume: f.volume || '', issue: f.issue || '', pages: f.pages || '', date: it.entrez_date || '',
         authors: parseLegacyAuthors(f.authors), sources: ['PubMed'], foundAt: it.found_at || '', label: it.human_label ?? null,
         starred: !!it.starred, useRef: r ? !!r.use_ref : true, refPos: r?.position ?? null, note: it.note || '', noteAt: it.note_at || '', read: it.status && it.status !== 'new',
-        aiScore: typeof it.ai_score === 'number' ? it.ai_score : null,
-        ai: (it.summary || it.opinion || it.comparison) ? { summary: it.summary || '', opinion: it.opinion || '', comparison: it.comparison || {} } : null });
+        aiScore: typeof it.ai_score === 'number' ? it.ai_score : null, humanItems: it.human_items || {},
+        ai: (it.summary || it.opinion || it.comparison) ? { summary: it.summary || '', opinion: it.opinion || '', verdict: it.verdict || '', comparison: it.comparison || {} } : null });
       n++;
     }
   }
@@ -695,7 +782,10 @@ function papersView(p, all) {
   const S = scores(p), src = p.sources || {};
   const f = FILTERS.find(x => x[0] === UI.filter) || FILTERS[0];
   const q = UI.q.trim().toLowerCase();
-  let list = all.filter(f[2]);
+  const days = { w1: 7, m1: 30, m3: 91, y1: 365 }[UI.range];
+  const inRange = x => !days || String(x.date || (x.year ? x.year + '-12-31' : '') || '').slice(0, 10) >= daysAgo(null, days);
+  const base = all.filter(inRange);
+  let list = base.filter(f[2]);
   if (q) list = list.filter(x => (x.title + ' ' + (x.abstract || '') + ' ' + (x.note || '') + ' ' + (x.journal || '')).toLowerCase().includes(q));
   const by = { score: (a, b) => S.fin.get(b.key) - S.fin.get(a.key), new: (a, b) => String(b.date || b.year).localeCompare(String(a.date || a.year)), found: (a, b) => String(b.foundAt).localeCompare(String(a.foundAt)) };
   list.sort(by[UI.sort] || by.score);
@@ -712,10 +802,11 @@ function papersView(p, all) {
     <a href="${esc(rissUrl(p))}" target="_blank" rel="noopener">RISS ↗</a>
   </div>
   <div class="bar">
-    <div class="chips">${FILTERS.map(([k, l, fn]) => `<button class="chip ${UI.filter === k ? 'on' : ''}" data-act="filter" data-id="${k}">${l} ${all.filter(fn).length}</button>`).join('')}</div>
+    <div class="chips">${FILTERS.map(([k, l, fn]) => `<button class="chip ${UI.filter === k ? 'on' : ''}" data-act="filter" data-id="${k}">${l} ${base.filter(fn).length}</button>`).join('')}</div>
   </div>
   <div class="bar">
     <input id="q" type="search" placeholder="제목·초록·메모 검색" value="${esc(UI.q)}" style="max-width:320px">
+    <select id="range" style="max-width:150px" aria-label="기간">${[['all', '전체 기간'], ['w1', '최근 1주'], ['m1', '최근 1달'], ['m3', '최근 3달'], ['y1', '최근 1년']].map(([v, l]) => `<option value="${v}" ${(UI.range || 'all') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <select id="sort" style="max-width:160px"><option value="score" ${UI.sort === 'score' ? 'selected' : ''}>점수순</option><option value="new" ${UI.sort === 'new' ? 'selected' : ''}>출판 최신순</option><option value="found" ${UI.sort === 'found' ? 'selected' : ''}>수집 최신순</option></select>
     <span class="grow"></span>
     ${gmOn() ? `<button data-act="aiBatch" ${busy ? 'disabled' : ''}>AI 분석: 보이는 상위 5편</button>` : ''}
@@ -744,22 +835,23 @@ function card(proj, x, S) {
       </div>
       ${open ? `<div class="det">
         <div class="abs">${x.abstract ? esc(x.abstract) : `<span class="mute">초록이 없어요.</span>${x.pmid ? ' <button data-act="fill" data-id="' + k + '">PubMed에서 가져오기</button>' : ''}`}</div>
-        ${x.ai ? aiBox(x.ai) : ''}
+        ${x.ai ? aiBox(x) : ''}
         <label class="form"><span class="small mute">메모 (자동 저장)</span><textarea data-note="${k}" placeholder="연구 질문, 대상, 핵심 결과, 쓸 곳…">${esc(x.note || '')}</textarea></label>
       </div>` : ''}
     </div></li>`;
 }
-function aiBox(a) {
-  const c = a.comparison || {};
-  const rows = CMP.filter(([k]) => c[k]).map(([k, l]) => `<div class="mute">${l}</div><div><span class="j">${esc(c[k].judgement || '')}</span> ${esc(c[k].note || '')}${c[k].evidence ? `<div class="ev">${c[k].evidence_verified === false ? '⚠ 초록에서 찾지 못함 · ' : ''}"${esc(c[k].evidence)}"</div>` : ''}</div>`).join('');
-  return `<div class="ai">${a.summary ? `<div><b>요약</b> ${esc(a.summary)}</div>` : ''}${a.opinion ? `<div><b>활용</b> ${esc(a.opinion)}</div>` : ''}${rows ? `<div class="cmp">${rows}</div>` : ''}</div>`;
+function aiBox(x) {
+  const a = x.ai, c = a.comparison || {}, hi = x.humanItems || {}, k0 = esc(x.key);
+  const hb = (k, v, t) => `<button class="ghost small ${hi[k] === v ? (v > 0 ? 'b-ok on' : 'b-bad on') : ''}" style="min-height:28px;padding:0 8px" data-act="hitem" data-id="${k0}" data-k="${k}" data-v="${v}" title="${v > 0 ? '내 연구와 맞음' : '내 연구와 안 맞음'}">${t}</button>`;
+  const rows = CMP.filter(([k]) => c[k]).map(([k, l]) => `<div class="mute">${l}</div><div><span class="j">${esc(c[k].judgement || '')}</span> ${esc(c[k].note || '')} ${hb(k, 1, '+')}${hb(k, -1, '−')}${c[k].evidence ? `<div class="ev">${c[k].evidence_verified === false ? '⚠ 초록에서 찾지 못함 · ' : ''}"${esc(c[k].evidence)}"</div>` : ''}</div>`).join('');
+  return `<div class="ai">${a.summary ? `<div><b>요약</b> ${esc(a.summary)}</div>` : ''}${a.opinion ? `<div><b>의견</b> ${esc(a.opinion)}</div>` : ''}${rows ? `<div class="cmp">${rows}</div><div class="small mute" style="margin-top:6px">유사 ≠ 중복 확정 · 최종 판단은 연구자 · 항목별 + − 와 관련/무관은 다음 AI 분석에 반영돼요</div>` : ''}</div>`;
 }
 
 function refsView(p) {
   const all = refsOf(p.id), use = all.filter(x => x.useRef !== false);
-  const list = all;
+  const list = refsShown(p.id), alpha = ALPHA.has(UI.refStyle);
   let n = 0;
-  const miss = all.filter(x => refMissing(x).length && x.pmid).length;
+  const miss = all.filter(x => refMissing(x).length && x.pmid).length, nMiss = all.filter(x => refMissing(x).length).length;
   const fr = findRes && findRes.pid === p.id ? findRes : null;
   return `
   <div class="panel">
@@ -782,15 +874,18 @@ function refsView(p) {
     ${miss ? `<button data-act="fillRefs">서지정보 채우기 (${miss}편)</button>` : ''}
     <button class="pri" data-act="copyRefs" ${use.length ? '' : 'disabled'}>☑ 체크한 ${use.length}편 복사</button>
   </div>
-  <div class="info">논문 목록에서 ⭐를 누르면 여기에 모여요. ☑ 한 것만 복사되고, ↑↓ 로 순서를 바꿔요.</div>
+  <div class="info">논문 목록에서 ⭐를 누르면 여기에 모여요. ☑ 한 것만 복사돼요. ${alpha ? 'APA · Chicago · Harvard 는 첫 저자 성 알파벳순이 규칙이라 자동으로 정렬해요.' : '↑↓ 로 순서(번호)를 바꿔요.'}${nMiss ? ` <span class="warn">⚠ ${nMiss}편은 정보가 부족해요 — ✏️ 정보 수정에서 입력하면 바로 고쳐져요</span>` : ''}</div>
   ${list.length ? `<ol class="list">${list.map((x, i) => {
-    const on = x.useRef !== false; const r = fmtRef(x, UI.refStyle); const m = refMissing(x);
+    const on = x.useRef !== false; const r = fmtRef(x, UI.refStyle); const m = refMissing(x); const k = esc(x.key);
+    const ed = UI.refEdit === x.key;
     return `<li class="ref ${on ? '' : 'off'}">
-      <input type="checkbox" style="width:22px;height:22px" data-act="useRef" data-id="${esc(x.key)}" ${on ? 'checked' : ''} aria-label="복사에 포함">
-      <div><div class="txt">${UI.refNum && on ? `<b>${++n}.</b> ` : ''}${r.h}</div>${m.length ? `<div class="warn">빠진 정보: ${m.join(', ')}</div>` : ''}${x.note ? `<div class="mute small" style="margin-top:4px;white-space:pre-wrap">${esc(x.note.slice(0, 160))}${x.note.length > 160 ? '…' : ''}</div>` : ''}</div>
-      <div class="ctl"><button data-act="up" data-id="${esc(x.key)}" ${i ? '' : 'disabled'} aria-label="위로">↑</button><button data-act="down" data-id="${esc(x.key)}" ${i < list.length - 1 ? '' : 'disabled'} aria-label="아래로">↓</button><button data-act="copy1" data-id="${esc(x.key)}">복사</button><button data-act="star" data-id="${esc(x.key)}">⭐ 해제</button></div>
+      <input type="checkbox" style="width:22px;height:22px" data-act="useRef" data-id="${k}" ${on ? 'checked' : ''} aria-label="복사에 포함">
+      <div><div class="txt">${UI.refNum && on && !/bibtex|ris/.test(UI.refStyle) ? `<b>${++n}.</b> ` : ''}${r.h}</div>${m.length ? `<div class="warn">빠진 정보: ${m.join(', ')}</div>` : ''}${x.edited ? '<div class="small mute">✏️ 직접 고친 정보</div>' : ''}${x.note ? `<div class="mute small" style="margin-top:4px;white-space:pre-wrap">${esc(x.note.slice(0, 160))}${x.note.length > 160 ? '…' : ''}</div>` : ''}
+      ${ed ? `<div class="form" style="margin-top:10px">${EDIT_FIELDS.map(([f, l]) => `<label>${l}${f === 'authors' || f === 'title' ? `<textarea id="e_${f}" rows="2">${esc(f === 'authors' ? authorsText(x) : x[f] || '')}</textarea>` : `<input id="e_${f}" value="${esc(x[f] || '')}">`}</label>`).join('')}
+        <div class="bar"><button class="pri" data-act="saveRef" data-id="${k}">저장</button><button data-act="editRef" data-id="">취소</button>${x.pmid ? `<button data-act="resetRef" data-id="${k}">PubMed 원래 값으로</button>` : ''}</div></div>` : ''}</div>
+      <div class="ctl">${alpha ? '' : `<button data-act="up" data-id="${k}" ${i ? '' : 'disabled'} aria-label="위로">↑</button><button data-act="down" data-id="${k}" ${i < list.length - 1 ? '' : 'disabled'} aria-label="아래로">↓</button>`}<button data-act="copy1" data-id="${k}">복사</button><button data-act="editRef" data-id="${ed ? '' : k}">✏️ 정보 수정</button><button data-act="star" data-id="${k}">⭐ 해제</button></div>
     </li>`;
-  }).join('')}</ol>` : '<div class="panel mute">아직 ⭐ 한 논문이 없어요.</div>'}`;
+  }).join('')}</ol>` : '<div class="panel mute">아직 ⭐ 한 논문이 없어요. 위에서 찾아 추가하거나, 논문 목록에서 ⭐를 눌러 주세요.</div>'}`;
 }
 
 let aiSug = null;
@@ -804,6 +899,7 @@ function setupView(p) {
     </div>
     <label>키워드 <span>쉼표로 구분 · RISS 검색에도 쓰여요</span><input id="f_keywords" value="${esc(p.keywords || '')}"></label>
     <label>설명 <span>무엇을 찾고 싶은지 자유롭게. AI 검색식 만들기에 쓰여요</span><textarea id="f_description" rows="5">${esc(p.description || '')}</textarea></label>
+    <label>판단 기준 <span>포함 · 제외 기준. AI 분석이 이 기준으로 점수를 매겨요 (예: 흡연이 보조 변수로만 쓰이면 낮게)</span><textarea id="f_criteria" rows="3">${esc(p.criteria || '')}</textarea></label>
     <label>PubMed 검색식<textarea id="f_query" rows="5">${esc(p.query || '')}</textarea></label>
     <label>OpenAlex · Europe PMC · Google Scholar 검색식 <span>비워 두면 PubMed 검색식에서 [태그]를 뺀 것을 써요</span><textarea id="f_textQuery" rows="3" placeholder="${esc(toText(p.query))}">${esc(p.textQuery || '')}</textarea></label>
     <div class="row2">
@@ -834,7 +930,7 @@ function openSettings() {
     <label>토큰 <span>Fine-grained token · 이 저장소만 · Contents 읽기/쓰기</span><input id="s_ghToken" type="password" value="${esc(CFG.ghToken || '')}" autocomplete="off"></label>
     <h3>AI (Gemini, 필요할 때만 사용)</h3>
     <label>Gemini API 키 <span>aistudio.google.com 에서 발급</span><input id="s_gmKey" type="password" value="${esc(CFG.gmKey || '')}" autocomplete="off"></label>
-    <label>모델<div class="bar" style="margin:0"><select id="s_gmModel" style="flex:1"><option value="${esc(CFG.gmModel || 'gemini-2.5-flash')}">${esc(CFG.gmModel || 'gemini-2.5-flash')}</option></select><button data-act="loadModels" type="button">목록 불러오기</button></div></label>
+    <label>모델<div class="bar" style="margin:0"><select id="s_gmModel" style="flex:1"><option value="${esc(CFG.gmModel || GM_DEFAULT)}">${esc(CFG.gmModel || GM_DEFAULT)}</option></select><button data-act="loadModels" type="button">목록 불러오기</button></div></label>
     <h3>선택 사항</h3>
     <label>NCBI API 키 <span>있으면 PubMed 수집이 빨라져요</span><input id="s_ncbiKey" type="password" value="${esc(CFG.ncbiKey || '')}" autocomplete="off"></label>
     <label>OpenAlex API 키 <span>OpenAlex가 키를 요구할 때만</span><input id="s_oaKey" type="password" value="${esc(CFG.oaKey || '')}" autocomplete="off"></label>
@@ -849,7 +945,7 @@ function openSettings() {
 
 /* ============ 이벤트 ============ */
 const findP = key => DB.papers[UI.pid + '|' + key];
-function readForm() { const g = id => $('#f_' + id)?.value ?? ''; return { name: g('name').trim(), purpose: g('purpose'), keywords: g('keywords').trim(), description: g('description').trim(), query: g('query').trim(), textQuery: g('textQuery').trim(), firstMax: +g('firstMax') || 200, lastRun: g('lastRun') || null }; }
+function readForm() { const g = id => $('#f_' + id)?.value ?? ''; return { name: g('name').trim(), purpose: g('purpose'), keywords: g('keywords').trim(), description: g('description').trim(), criteria: g('criteria').trim(), query: g('query').trim(), textQuery: g('textQuery').trim(), firstMax: +g('firstMax') || 200, lastRun: g('lastRun') || null }; }
 async function copyText(t, h) {
   try {
     if (h && window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([t], { type: 'text/plain' }), 'text/html': new Blob([h], { type: 'text/html' }) })]);
@@ -908,12 +1004,24 @@ document.addEventListener('click', async e => {
       finally { busy = false; prog(''); commit(); }
       break;
     }
+    case 'hitem': { const x = findP(id); if (!x) break; const k = el.dataset.k, v = +el.dataset.v; x.humanItems = { ...(x.humanItems || {}) }; x.humanItems[k] = x.humanItems[k] === v ? 0 : v; touch(x); commit(); break; }
+    case 'editRef': UI.refEdit = id || null; render(); break;
+    case 'saveRef': {
+      const x = findP(id); if (!x) break;
+      for (const [f] of EDIT_FIELDS) { const v = ($('#e_' + f)?.value || '').trim(); if (f === 'authors') x.authors = parseAuthors(v); else x[f] = f === 'doi' ? v.replace(/^https?:\/\/(dx\.)?doi\.org\//, '').toLowerCase() : v; }
+      x.edited = true; UI.refEdit = null; touch(x); commit(); toast('고쳤어요'); break;
+    }
+    case 'resetRef': {
+      const x = findP(id); if (!x?.pmid) break;
+      try { const [y] = await pmFetch([x.pmid]); if (y) { for (const f of META_FIELDS) if (f !== 'abstract' || y[f]) x[f] = y[f] || ''; x.authors = y.authors; x.edited = false; UI.refEdit = null; touch(x); commit(); toast('PubMed 값으로 되돌렸어요'); } } catch (err) { toast('실패: ' + err.message); }
+      break;
+    }
     case 'useRef': { const x = findP(id); if (x) { x.useRef = el.checked; touch(x); commit(); } break; }
     case 'up': moveRef(id, -1); break;
     case 'down': moveRef(id, 1); break;
     case 'copy1': { const x = findP(id); if (x) { const r = fmtRef(x, UI.refStyle); copyText(r.t, r.h); } break; }
     case 'copyRefs': {
-      const L = refsOf(UI.pid).filter(x => x.useRef !== false).map(x => fmtRef(x, UI.refStyle));
+      const L = refsShown(UI.pid).filter(x => x.useRef !== false).map(x => fmtRef(x, UI.refStyle));
       const raw = /bibtex|ris/.test(UI.refStyle);
       const t = L.map((r, i) => (UI.refNum && !raw ? `${i + 1}. ` : '') + r.t).join(raw ? '\n\n' : '\n');
       const h = raw ? null : L.map((r, i) => `<p>${UI.refNum ? `${i + 1}. ` : ''}${r.h}</p>`).join('');
@@ -944,15 +1052,15 @@ document.addEventListener('click', async e => {
     case 'saveSetup': {
       if (!p) break;
       const f = readForm();
-      const changed = ['keywords', 'description', 'query', 'textQuery'].some(k => (p[k] || '') !== f[k]);
-      if (changed) (p.history = p.history || []).push({ at: new Date().toISOString(), keywords: f.keywords, description: f.description, query: f.query, textQuery: f.textQuery, note: f.query !== (p.query || '') ? '검색식 변경' : '설명·키워드 변경' });
+      const changed = ['keywords', 'description', 'criteria', 'query', 'textQuery'].some(k => (p[k] || '') !== f[k]);
+      if (changed) (p.history = p.history || []).push({ at: new Date().toISOString(), keywords: f.keywords, description: f.description, criteria: f.criteria, query: f.query, textQuery: f.textQuery, note: f.query !== (p.query || '') ? '검색식 변경' : '설명·키워드 변경' });
       Object.assign(p, f); if (!p.name) p.name = '이름 없음';
       touch(p); commit(); toast('저장했어요'); break;
     }
     case 'countQuery': {
       const q = $('#f_query').value.trim(); if (!q) break;
       $('#cnt').textContent = '확인 중…';
-      try { const r = await pmSearch(q, null, 0); $('#cnt').textContent = `PubMed 전체 ${r.count.toLocaleString()}건`; } catch (err) { $('#cnt').textContent = '오류: ' + err.message; }
+      try { const r = await pmSearch(q, null, 0); $('#cnt').textContent = `PubMed 전체 ${r.count.toLocaleString()}건` + (r.count > 50000 ? ' ⚠ 5만 건이 넘어요. 검색식이 너무 넓거나 괄호·태그가 망가졌을 수 있어요' : r.count === 0 ? ' ⚠ 결과가 없어요. 검색식을 확인하세요' : ''); } catch (err) { $('#cnt').textContent = '오류: ' + err.message; }
       break;
     }
     case 'aiQuery': {
@@ -965,7 +1073,7 @@ document.addEventListener('click', async e => {
     }
     case 'applySug': { if (!aiSug) break; $('#f_query').value = aiSug.pubmed || ''; $('#f_textQuery').value = aiSug.text || ''; toast('반영했어요. 저장을 눌러야 적용돼요'); break; }
     case 'dropSug': aiSug = null; render(); break;
-    case 'restore': { const h = p?.history?.[+id]; if (!h) break; $('#f_query').value = h.query || ''; $('#f_textQuery').value = h.textQuery || ''; if (h.keywords != null) $('#f_keywords').value = h.keywords; if (h.description != null) $('#f_description').value = h.description; toast('입력칸에 넣었어요. 저장을 눌러야 적용돼요'); break; }
+    case 'restore': { const h = p?.history?.[+id]; if (!h) break; $('#f_query').value = h.query || ''; $('#f_textQuery').value = h.textQuery || ''; if (h.keywords != null) $('#f_keywords').value = h.keywords; if (h.description != null) $('#f_description').value = h.description; if (h.criteria != null && $('#f_criteria')) $('#f_criteria').value = h.criteria; toast('입력칸에 넣었어요. 저장을 눌러야 적용돼요'); break; }
     case 'delProj': {
       if (!p || !confirm(`"${p.name}" 프로젝트와 논문 ${papersOf(p.id).length}편을 삭제할까요?`)) break;
       p.deleted = true; touch(p); for (const x of papersOf(p.id)) { x.deleted = true; touch(x); }
@@ -1009,6 +1117,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'sort') { UI.sort = t.value; render(); }
+  if (t.id === 'range') { UI.range = t.value; UI.shown = 30; render(); }
   if (t.id === 'refStyle') { UI.refStyle = t.value; render(); }
   if (t.id === 'refNum') { UI.refNum = t.checked; render(); }
 });
