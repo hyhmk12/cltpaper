@@ -926,7 +926,7 @@ function openSettings() {
   m.innerHTML = `<div class="dlg" role="dialog" aria-label="설정"><h2>설정</h2>
   <div class="form">
     <h3>기기 간 동기화 (GitHub 비공개 저장소)</h3>
-    <label>저장소 <span>예: hyhmk12/cltpaper-data (비공개 저장소)</span><input id="s_ghRepo" value="${esc(CFG.ghRepo || '')}" placeholder="hyhmk12/cltpaper-data"></label>
+    <label>저장소 <span>예: hyhmk12/cltpaper-data (비공개 저장소)</span><input id="s_ghRepo" value="${esc(CFG.ghRepo || 'hyhmk12/cltpaper-data')}" placeholder="hyhmk12/cltpaper-data"></label>
     <label>토큰 <span>Fine-grained token · 이 저장소만 · Contents 읽기/쓰기</span><input id="s_ghToken" type="password" value="${esc(CFG.ghToken || '')}" autocomplete="off"></label>
     <h3>AI (Gemini, 필요할 때만 사용)</h3>
     <label>Gemini API 키 <span>aistudio.google.com 에서 발급</span><input id="s_gmKey" type="password" value="${esc(CFG.gmKey || '')}" autocomplete="off"></label>
