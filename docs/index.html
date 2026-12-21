@@ -123,9 +123,9 @@ details summary{cursor:pointer;font-weight:600;font-size:14px}
 .grid .panel{margin:0}
 .mg{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;background:var(--card)}
 .mgh,.mgl li{display:flex;gap:6px;align-items:center}
-.mgh input{font-weight:700}
+.mgh input{font-weight:700;flex:1;min-width:0}
 .mgl{list-style:none;padding:0;margin:10px 0;display:grid;gap:6px}
-.mgl li input{flex:1}
+.mgl li input{flex:1;min-width:0}
 .mgl li select{width:auto;max-width:150px}
 .mg button{min-height:34px;padding:4px 10px;white-space:nowrap;flex:none}
 .tag.st{border-color:var(--brand);color:var(--brand)}
@@ -1189,14 +1189,14 @@ function delProject(p) { p.deleted = true; touch(p); for (const x of papersOf(p.
 function openManager() {
   const m = $('#modal'), gs = groups();
   m.innerHTML = `<div class="dlg" role="dialog" aria-label="프로젝트 관리"><h2>프로젝트 관리</h2>
-  <p class="small mute">↑↓ 로 순서를 바꾸면 위쪽 탭과 세부 프로젝트 순서가 바뀌어요. 이름은 고친 뒤 칸 밖을 누르면 저장돼요. 세부 프로젝트 옆 목록에서 다른 큰 프로젝트로 옮길 수 있어요.</p>
+  <p class="small mute">↑↓ 로 순서를 바꾸면 위쪽 탭과 세부 프로젝트 순서가 바뀌어요. 이름을 고친 뒤 <b>저장</b>을 누르세요. 순서·이동·삭제는 누르는 즉시 저장돼요. 세부 프로젝트 옆 목록에서 다른 큰 프로젝트로 옮길 수 있어요.</p>
   ${gs.map((g, gi) => { const subs = subsOf(g.id); return `<div class="mg">
     <div class="mgh"><input data-gname="${esc(g.id)}" value="${esc(g.name)}" aria-label="큰 프로젝트 이름"><button data-act="gMove" data-id="${esc(g.id)}" data-v="-1" ${gi ? '' : 'disabled'} aria-label="위로">↑</button><button data-act="gMove" data-id="${esc(g.id)}" data-v="1" ${gi < gs.length - 1 ? '' : 'disabled'} aria-label="아래로">↓</button><button data-act="gDel" data-id="${esc(g.id)}" style="color:var(--bad)">삭제</button></div>
     <ol class="mgl">${subs.map((s, si) => `<li><input data-pname="${esc(s.id)}" value="${esc(s.name)}" aria-label="세부 프로젝트 이름"><span class="small mute">${papersOf(s.id).length}편</span>
       <select data-pmove="${esc(s.id)}" aria-label="옮길 큰 프로젝트">${gs.map(o => `<option value="${esc(o.id)}" ${o.id === g.id ? 'selected' : ''}>${o.id === g.id ? '여기 둠' : '→ ' + esc(o.name)}</option>`).join('')}<option value="__new">→ 새 큰 프로젝트 만들어 옮기기</option></select>
       <button data-act="pMove" data-id="${esc(s.id)}" data-v="-1" ${si ? '' : 'disabled'} aria-label="위로">↑</button><button data-act="pMove" data-id="${esc(s.id)}" data-v="1" ${si < subs.length - 1 ? '' : 'disabled'} aria-label="아래로">↓</button><button data-act="pDel" data-id="${esc(s.id)}" style="color:var(--bad)">삭제</button></li>`).join('') || '<li class="mute small">세부 프로젝트가 없어요</li>'}</ol>
     <button class="small" data-act="newSubIn" data-id="${esc(g.id)}">+ 세부 프로젝트</button></div>`; }).join('')}
-  <div class="bar"><button data-act="newGroupM">+ 큰 프로젝트</button><span class="grow"></span><button class="pri" data-act="closeModal">닫기</button></div></div>`;
+  <div class="bar"><button data-act="newGroupM">+ 큰 프로젝트</button><span class="grow"></span><button data-act="closeModal">닫기</button><button class="pri" data-act="saveManager">저장</button></div></div>`;
   m.hidden = false;
 }
 
@@ -1382,6 +1382,7 @@ document.addEventListener('click', async e => {
     }
     case 'settings': openSettings(); break;
     case 'closeModal': $('#modal').hidden = true; break;
+    case 'saveManager': { let n = 0; document.querySelectorAll('#modal [data-gname]').forEach(i => { const g = DB.groups[i.dataset.gname], v = i.value.trim(); if (g && v && g.name !== v) { g.name = v; touch(g); n++; } }); document.querySelectorAll('#modal [data-pname]').forEach(i => { const s = DB.projects[i.dataset.pname], v = i.value.trim(); if (s && v && s.name !== v) { s.name = v; touch(s); n++; } }); commit(); $('#modal').hidden = true; toast(n ? '저장했어요' : '저장했어요 (바뀐 이름 없음)'); break; }
     case 'loadModels': {
       CFG.gmKey = $('#s_gmKey').value.trim();
       try { const ms = await gmModels(); const cur = ms.some(m => m.id === CFG.gmModel) ? CFG.gmModel : (ms.find(m => m.id === GM_DEFAULT) || ms.find(m => /flash-lite/.test(m.id)) || ms[0] || {}).id; $('#s_gmModel').innerHTML = ms.map(m => `<option value="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${m.id === GM_DEFAULT ? '추천 · ' : ''}${esc(m.name)} (${esc(m.id)})</option>`).join(''); toast(ms.length + '개 모델'); } catch (err) { toast('불러오기 실패: ' + err.message, 6000); }
