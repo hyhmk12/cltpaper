@@ -353,6 +353,23 @@ async function oaSearch(q, from, n, filter) {
     src: 'OpenAlex'
   }));
 }
+/* Crossref: DOI가 있는 거의 모든 학술지(국내 학술지 포함). 인용 문장을 통째로 넣어도 찾아줌 */
+async function crSearch(q, n, doi) {
+  const sel = 'DOI,title,author,container-title,short-container-title,issued,volume,issue,page,abstract,type';
+  const j = await getJSON(doi ? `https://api.crossref.org/works/${encodeURIComponent(doi)}` : `https://api.crossref.org/works?rows=${n}&select=${sel}&query.bibliographic=${encodeURIComponent(q.slice(0, 300))}`);
+  const items = doi ? [j.message] : (j.message?.items || []);
+  return items.filter(w => w && (w.title || [])[0]).map(w => {
+    const d = w.issued?.['date-parts']?.[0] || [];
+    return {
+      pmid: '', doi: (w.DOI || '').toLowerCase(),
+      title: stripTags(w.title[0]), abstract: stripTags(w.abstract || '').replace(/^Abstract\s*/i, ''),
+      authors: (w.author || []).map(a => a.family ? { last: a.family, first: a.given || '', initials: String(a.given || '').split(/[\s-]+/).map(x => x[0]?.toUpperCase() || '').join('') } : { collective: a.name || '' }),
+      journal: (w['container-title'] || [])[0] || '', journalAbbr: (w['short-container-title'] || [])[0] || '',
+      year: d[0] ? String(d[0]) : '', date: d[0] ? [d[0], String(d[1] || 1).padStart(2, '0'), String(d[2] || 1).padStart(2, '0')].join('-') : '',
+      volume: w.volume || '', issue: w.issue || '', pages: w.page || '', src: 'Crossref'
+    };
+  });
+}
 async function epSearch(q, from, n) {
   const qq = from ? `(${q}) AND FIRST_PDATE:[${from} TO 2100-12-31]` : q;
   const j = await getJSON(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(qq)}&format=json&resultType=core&pageSize=${Math.min(n, 1000)}`);
@@ -464,11 +481,28 @@ async function findPapers(q) {
       if (!r.ids.length && !doi) { await sleep(350); r = await pmSearch(q, null, 8, 'relevance'); }
       if (r.ids.length) out.push(...await pmFetch(r.ids));
     } catch (e) { errs.push('PubMed'); }
-    try { out.push(...await oaSearch(doi ? '' : q, null, 8, doi ? 'doi:https://doi.org/' + doi : '')); } catch (e) { errs.push('OpenAlex'); }
+    const [oa, cr] = await Promise.allSettled([
+      oaSearch(doi ? '' : q, null, 8, doi ? 'doi:https://doi.org/' + doi : ''),
+      crSearch(q, 8, doi)
+    ]);
+    if (oa.status === 'fulfilled') out.push(...oa.value); else errs.push('OpenAlex');
+    if (cr.status === 'fulfilled') out.push(...cr.value); else errs.push('Crossref');
   }
+  // 제목이 입력한 글과 얼마나 겹치는지로 정렬 (인용 문장을 붙여넣어도 맞는 논문이 위로)
+  const words = s => String(s || '').toLowerCase().replace(/<[^>]+>/g, '').split(/[^a-z0-9가-힣]+/).filter(w => w.length > 1);
+  const qw = new Set(words(q));
+  const fit = x => { const tw = words(x.title); return tw.length ? tw.filter(w => qw.has(w)).length / tw.length - (tw.length > qw.size * 1.5 + 3 ? 0.2 : 0) : 0; };
   const seen = new Set(), items = [];
-  for (const x of out) { const k = x.pmid || x.doi || normT(x.title); if (!x.title || seen.has(k) || (x.doi && seen.has(x.doi)) || seen.has(normT(x.title))) continue; [x.pmid, x.doi, normT(x.title)].filter(Boolean).forEach(z => seen.add(z)); items.push(x); }
-  return { items, errs };
+  for (const x of out) {
+    if (!x.title) continue;
+    const ks = [x.pmid, x.doi, normT(x.title)].filter(Boolean);
+    const prev = items.find(y => [y.pmid, y.doi, normT(y.title)].some(k => k && ks.includes(k)));
+    if (prev) { for (const f of META_FIELDS) if (!prev[f] && x[f]) prev[f] = x[f]; if (!(prev.authors || []).length) prev.authors = x.authors; continue; }
+    items.push({ ...x });
+  }
+  items.forEach((x, i) => { x._fit = fit(x); x._i = i; });
+  items.sort((a, b) => (b._fit > 0.8) - (a._fit > 0.8) || (doi || pmid ? 0 : b._fit - a._fit) || a._i - b._i);
+  return { items: items.slice(0, 12), errs };
 }
 function lookup(pid, x) { const ix = buildIndex(pid); return (x.pmid && ix.pm.get(x.pmid)) || (x.doi && ix.doi.get(x.doi)) || ix.t.get(normT(x.title)); }
 let findRes = null;
@@ -935,9 +969,11 @@ function papersView() {
     <label class="src"><input type="checkbox" data-act="src" data-id="europepmc" ${src.europepmc ? 'checked' : ''}>Europe PMC</label>
     <span class="grow"></span>
     <a href="${esc(scholarUrl(p))}" target="_blank" rel="noopener">Google Scholar ↗</a>
-    <a href="${esc(rissUrl(p))}" target="_blank" rel="noopener">RISS ↗</a>`
-    : `<button class="pri" data-act="collectAll" ${busy ? 'disabled' : ''}>${busy ? '수집 중…' : `세부 프로젝트 ${subs.length}개 모두 수집`}</button><span class="small mute">같은 논문이 여러 세부 프로젝트에 있으면 하나로 합쳐 보여요</span>`}
+    <a href="${esc(rissUrl(p))}" target="_blank" rel="noopener">RISS ↗</a>
+    <button data-act="addOpen">${UI.addOpen ? '논문 추가 닫기' : '＋ 논문 직접 추가'}</button>`
+    : `<button class="pri" data-act="collectAll" ${busy ? 'disabled' : ''}>${busy ? '수집 중…' : `세부 프로젝트 ${subs.length}개 모두 수집`}</button><span class="small mute">같은 논문이 여러 세부 프로젝트에 있으면 하나로 합쳐 보여요</span><span class="grow"></span>${subs.length ? `<button data-act="addOpen">${UI.addOpen ? '논문 추가 닫기' : '＋ 논문 직접 추가'}</button>` : ''}`}
   </div>
+  ${UI.addOpen ? findBox('papers') : ''}
   ${noQuery.length ? `<div class="panel small">검색 개념이 아직 없어요: ${noQuery.map(s => `<button class="small" data-act="gotoSetup" data-id="${esc(s.id)}">${esc(s.name)} → 검색 설정</button>`).join(' ')}</div>` : ''}
   <div class="strict">
     <div class="seg" role="group" aria-label="추천 범위">${STRICT.map(([k, l], i) => `<button class="${mode === k ? 'on' : ''}" data-act="strict" data-id="${k}" aria-pressed="${mode === k}">${l}<small>${counts[i]}편</small></button>`).join('')}</div>
@@ -1010,31 +1046,45 @@ function refList() {
   const all = refEntries();
   return { all, sub, list: sub ? all.filter(e => e.copies.some(c => c.pid === sub)) : all };
 }
+/* 논문 찾아서 추가 (논문 탭·레퍼런스 탭 공용) */
+function findBox(where) {
+  const p = curProj(), g = curGroup(), subs = subsOf(g.id);
+  if (!subs.length) return '';
+  const scope = (p ? p.id : g.id) + ':' + where, fr = findRes && findRes.scope === scope ? findRes : null;
+  const tgt = p ? p.id : (subs.find(s => s.id === UI.findTarget) || subs[0]).id;
+  const all = subs.flatMap(s => papersOf(s.id)), gStar = new Set(all.filter(x => x.starred).map(ident)), gHas = new Set(all.map(ident));
+  const refs = where === 'refs';
+  const q = fr?.q || '';
+  return `<div class="panel">
+    <div class="small" style="margin-bottom:6px"><b>${refs ? '레퍼런스에 논문 추가' : '논문 직접 추가'}</b> <span class="mute">— 제목, DOI, PMID, 또는 Google Scholar의 "인용"에서 복사한 문장을 붙여넣으세요</span></div>
+    <div class="bar" style="margin:0">
+      <input id="findQ" type="search" placeholder="예: Smoking and depression in adolescents" value="${esc(q)}" style="flex:1;min-width:220px">
+      ${p ? '' : `<select id="findTarget" style="max-width:220px" aria-label="추가할 세부 프로젝트">${subs.map(s => `<option value="${esc(s.id)}" ${tgt === s.id ? 'selected' : ''}>${esc(s.name)}에 추가</option>`).join('')}</select>`}
+      <button class="pri" data-act="find" data-v="${where}" ${fr?.loading ? 'disabled' : ''}>${fr?.loading ? '찾는 중…' : '찾기'}</button>
+      <a href="https://scholar.google.com/scholar?q=${encodeURIComponent(q)}" target="_blank" rel="noopener" class="small">Google Scholar ↗</a>
+    </div>
+    ${fr && !fr.loading ? `<div style="margin-top:10px">${fr.items.length ? `<ol class="list">${fr.items.map((x, i) => {
+      const au = (x.authors || []).slice(0, 3).map(a => a.collective || a.last).join(', ') + ((x.authors || []).length > 3 ? ' 외' : '');
+      const ex = lookup(tgt, x), k = ident(x);
+      const note = ex ? (ex.starred ? '이미 레퍼런스에 있음' : '이미 이 세부 프로젝트에 있음') : gStar.has(k) ? '다른 세부 프로젝트 레퍼런스에 있음' : gHas.has(k) ? '다른 세부 프로젝트에 있음' : '';
+      const btns = ex?.starred ? '' : refs ? `<button class="pri" data-act="addFind" data-id="${i}" data-v="star">⭐ 추가</button>`
+        : `${ex ? '' : `<button class="pri" data-act="addFind" data-id="${i}" data-v="add">＋ 논문에 추가</button>`}<button data-act="addFind" data-id="${i}" data-v="star">⭐ 레퍼런스로</button>`;
+      return `<li class="ref"><span class="tag">${esc(x.src)}</span><div><div class="txt"><b>${esc(x.title)}</b></div><div class="m">${esc([au, x.journalAbbr || x.journal, x.year, x.pmid && 'PMID ' + x.pmid, x.doi].filter(Boolean).join(' · '))}</div></div>
+        <div class="ctl">${note ? `<span class="mute small">${note}</span>` : ''}${btns}</div></li>`;
+    }).join('')}</ol>` : `<div class="mute small">찾지 못했어요. 제목을 조금 줄이거나 DOI로 찾아보세요. Google Scholar에서 찾은 논문이라면 "인용" → APA 문장을 통째로 붙여넣어도 돼요.</div>`}
+      ${fr.errs?.length ? `<div class="warn">${esc(fr.errs.join(', '))} 검색 실패</div>` : ''}
+      <div class="bar" style="margin:8px 0 0">${q.length > 8 && !/^\d+$|10\.\d{4}/.test(q) ? `<button class="small" data-act="addTitle" data-v="${where}">목록에 없으면: "${esc(q.slice(0, 40))}${q.length > 40 ? '…' : ''}" 제목만으로 추가</button>` : ''}<span class="grow"></span><button class="ghost small" data-act="closeFind">검색 결과 닫기</button></div></div>` : ''}
+  </div>`;
+}
 function refsView() {
   const p = curProj(), g = curGroup(), subs = subsOf(g.id);
   const { all, sub, list } = refList();
   const use = list.filter(e => e.use), alpha = ALPHA.has(UI.refStyle), canMove = !alpha && !sub;
   const xs = list.map(e => e.x), miss = xs.filter(x => refMissing(x).length && x.pmid).length, nMiss = xs.filter(x => refMissing(x).length).length;
   const dup = p ? 0 : all.filter(e => new Set(e.copies.map(c => c.pid)).size > 1).length;
-  const scope = p ? p.id : g.id, fr = findRes && findRes.scope === scope ? findRes : null;
-  const tgt = p ? p.id : (subs.find(s => s.id === UI.findTarget) || subs[0]).id;
-  const gStar = new Set(subs.flatMap(s => papersOf(s.id)).filter(x => x.starred).map(ident));
   let n = 0;
   return `
-  <div class="panel">
-    <div class="bar" style="margin:0">
-      <input id="findQ" type="search" placeholder="논문 찾아서 추가: 제목, DOI, PMID 또는 PubMed 주소" value="${esc(fr?.q || '')}" style="flex:1;min-width:220px">
-      ${p ? '' : `<select id="findTarget" style="max-width:220px" aria-label="추가할 세부 프로젝트">${subs.map(s => `<option value="${esc(s.id)}" ${tgt === s.id ? 'selected' : ''}>${esc(s.name)}에 추가</option>`).join('')}</select>`}
-      <button class="pri" data-act="find" ${fr?.loading ? 'disabled' : ''}>${fr?.loading ? '찾는 중…' : '찾기'}</button>
-    </div>
-    ${fr && !fr.loading ? `<div style="margin-top:10px">${fr.items.length ? `<ol class="list">${fr.items.map((x, i) => {
-      const au = (x.authors || []).slice(0, 3).map(a => a.collective || a.last).join(', ') + ((x.authors || []).length > 3 ? ' 외' : '');
-      const ex = lookup(tgt, x), inG = gStar.has(ident(x));
-      return `<li class="ref"><span class="tag">${esc(x.src)}</span><div><div class="txt"><b>${esc(x.title)}</b></div><div class="m">${esc([au, x.journalAbbr || x.journal, x.year, x.pmid && 'PMID ' + x.pmid, x.doi].filter(Boolean).join(' · '))}</div></div>
-        <div class="ctl">${ex?.starred ? '<span class="mute small">이미 레퍼런스에 있음</span>' : `${inG ? '<span class="mute small">다른 세부 프로젝트에 있음</span>' : ''}<button class="pri" data-act="addFind" data-id="${i}">⭐ 추가</button>`}</div></li>`;
-    }).join('')}</ol>` : `<div class="mute small">찾지 못했어요. 제목을 조금 줄이거나 DOI로 찾아보세요.</div>`}${fr.errs?.length ? `<div class="warn">${esc(fr.errs.join(', '))} 검색 실패</div>` : ''}
-      <div class="bar" style="margin:8px 0 0"><button class="ghost small" data-act="closeFind">검색 결과 닫기</button></div></div>` : ''}
-  </div>
+  ${findBox('refs')}
   ${p ? '' : `<div class="chips" style="margin-bottom:10px"><button class="chip ${sub ? '' : 'on'}" data-act="refSub" data-id="">전체 ${all.length}</button>${subs.map(s => `<button class="chip ${sub === s.id ? 'on' : ''}" data-act="refSub" data-id="${esc(s.id)}">${esc(s.name)} ${all.filter(e => e.copies.some(c => c.pid === s.id)).length}</button>`).join('')}</div>`}
   <div class="bar">
     <select id="refStyle" style="max-width:220px" aria-label="형식">${Object.entries(STYLES).map(([k, v]) => `<option value="${k}" ${UI.refStyle === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
@@ -1328,7 +1378,7 @@ document.addEventListener('click', async e => {
     case 'find': {
       if (!g) break;
       const q = ($('#findQ')?.value || '').trim(); if (!q) break;
-      const scope = p ? p.id : g.id;
+      const scope = (p ? p.id : g.id) + ':' + (el.dataset.v || 'refs');
       if (!p) UI.findTarget = $('#findTarget')?.value || UI.findTarget;
       findRes = { scope, q, loading: true, items: [] }; render();
       try { const r = await findPapers(q); findRes = { scope, q, items: r.items, errs: r.errs }; }
@@ -1342,12 +1392,26 @@ document.addEventListener('click', async e => {
       UI.findTarget = tpid; x.src = x.src || 'PubMed';
       addFound(tpid, x, buildIndex(tpid));
       const ex = lookup(tpid, x); if (!ex) break;
-      markStar(ex, true); ex.read = true;
+      const star = el.dataset.v !== 'add';
+      if (star) markStar(ex, true); else if (ex.label == null) ex.label = 1;
+      ex.read = true;
       if (!(ex.sources || []).includes('직접 추가')) ex.sources = [...(ex.sources || []), '직접 추가'];
-      touch(ex); commit(); toast(`${subName(tpid)} 레퍼런스에 추가했어요`);
-      if (refMissing(ex).length && ex.pmid) fillMeta([ex]);
+      touch(ex); commit(); toast(`${subName(tpid)} ${star ? '레퍼런스' : '논문 목록'}에 추가했어요`);
+      if ((refMissing(ex).length || !ex.abstract) && ex.pmid) fillMeta([ex]);
       break;
     }
+    case 'addTitle': {
+      const q = (findRes?.q || '').trim(); if (!q || !g) break;
+      const tpid = p ? p.id : ($('#findTarget')?.value || subsOf(g.id)[0]?.id); if (!tpid) break;
+      const x = { title: q.replace(/\s+/g, ' '), authors: [], src: '직접 입력' };
+      addFound(tpid, x, buildIndex(tpid));
+      const ex = lookup(tpid, x); if (!ex) break;
+      if (el.dataset.v === 'refs') markStar(ex, true); else if (ex.label == null) ex.label = 1;
+      ex.read = true; touch(ex); commit();
+      toast(`제목만으로 추가했어요. ${el.dataset.v === 'refs' ? '✏️ 정보 수정에서' : '레퍼런스로 옮긴 뒤 ✏️ 정보 수정에서'} 저자·저널을 채울 수 있어요`, 5000);
+      break;
+    }
+    case 'addOpen': UI.addOpen = !UI.addOpen; render(); if (UI.addOpen) $('#findQ')?.focus(); break;
     case 'fillRefs': { const n = await fillMeta(refEntries().flatMap(e => e.copies)); toast(n + '편 채웠어요'); break; }
     case 'saveSetup': case 'saveCollect': {
       if (!p) break;
