@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Collector</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f5f1,#121417);--card:light-dark(#fff,#1b1e23);--ink:light-dark(#16181d,#e9eaee);--mute:light-dark(#646a75,#9aa1ad);
+--line:light-dark(#e3e1da,#2c3038);--brand:light-dark(#1f3fa6,#8ea8ff);--brandBg:light-dark(#e8edff,#1d2747);
+--ok:light-dark(#11795a,#5fd3a8);--okBg:light-dark(#e1f5ec,#163329);--bad:light-dark(#b3261e,#ff8a80);--badBg:light-dark(#fde8e6,#3a1c1a);
+--star:#f2a900;--top:light-dark(#1f3fa6,#151b30)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Pretendard Variable",Pretendard,-apple-system,"Malgun Gothic",sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:6px 12px;min-height:36px}
+button:hover{border-color:var(--brand)}
+button.pri{background:var(--brand);color:light-dark(#fff,#0d1324);border-color:var(--brand);font-weight:600}
+button.ghost{border-color:transparent;background:transparent}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+input,select,textarea{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 10px;font-size:16px;width:100%}
+textarea{resize:vertical;min-height:80px;line-height:1.5}
+a{color:var(--brand)}
+.top{background:var(--top);color:#fff;display:flex;gap:10px;align-items:center;padding:10px 16px;position:sticky;top:0;z-index:5}
+.brand{font-weight:800;font-size:18px;white-space:nowrap}
+.top nav{display:flex;gap:6px;overflow-x:auto;flex:1;scrollbar-width:none}
+.top nav button{background:transparent;color:#fff;border-color:rgba(255,255,255,.25);white-space:nowrap;flex:none}
+.top nav button.on{background:#fff;color:#16181d;font-weight:700}
+.top .r{display:flex;gap:6px;flex:none}
+.top .r button{background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.25);font-size:14px}
+.sync.err{background:#b3261e!important}
+main{max-width:1100px;margin:0 auto;padding:18px 16px 80px}
+h1{font-size:30px;line-height:1.15;margin:4px 0 4px}
+h2{font-size:20px;margin:24px 0 10px}
+.mute{color:var(--mute)}.small{font-size:14px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:14px 0 14px;overflow-x:auto}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:8px 14px;white-space:nowrap}
+.tabs button.on{border-bottom-color:var(--brand);font-weight:700;color:var(--brand)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.bar .grow{flex:1}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border-radius:999px;padding:4px 12px;min-height:34px;font-size:14px}
+.chip.on{background:var(--brandBg);border-color:var(--brand);color:var(--brand);font-weight:600}
+.src{display:inline-flex;gap:6px;align-items:center;font-size:14px;padding:0 4px}
+.src input{width:auto}
+.prog{background:var(--brandBg);color:var(--brand);border-radius:8px;padding:8px 12px;font-size:14px;margin-bottom:10px;white-space:pre-wrap}
+.prog:empty{display:none}
+.info{font-size:13px;color:var(--mute);margin:4px 0 10px}
+ol.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px}
+.card.unread .t{font-weight:700}
+.card.bad{opacity:.6}
+.sc{width:48px;height:48px;border-radius:10px;display:grid;place-items:center;font-weight:800;font-size:18px;background:hsl(var(--h) 70% 92%);color:hsl(var(--h) 60% 28%)}
+@media(prefers-color-scheme:dark){.sc{background:hsl(var(--h) 40% 20%);color:hsl(var(--h) 70% 75%)}}
+:root[data-theme=dark] .sc{background:hsl(var(--h) 40% 20%);color:hsl(var(--h) 70% 75%)}
+.sc small{display:block;font-size:10px;font-weight:500;margin-top:-6px}
+.t{font-size:16px;line-height:1.4;cursor:pointer}
+.m{font-size:13px;color:var(--mute);margin-top:2px}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.acts button,.acts a{font-size:13px;min-height:32px;padding:4px 10px}
+.acts a{display:inline-flex;align-items:center;text-decoration:none;border:1px solid var(--line);border-radius:8px}
+.b-star.on{background:#fff4d6;border-color:var(--star);color:#7a5200}
+.b-ok.on{background:var(--okBg);border-color:var(--ok);color:var(--ok);font-weight:600}
+.b-bad.on{background:var(--badBg);border-color:var(--bad);color:var(--bad);font-weight:600}
+.tag{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:4px;color:var(--mute)}
+.det{margin-top:10px;border-top:1px dashed var(--line);padding-top:10px;display:grid;gap:10px}
+.abs{font-size:15px;white-space:pre-wrap}
+.ai{background:var(--brandBg);border-radius:10px;padding:10px 12px;font-size:14px}
+.ai b{color:var(--brand)}
+.cmp{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:4px 10px;margin-top:6px}
+.cmp .j{font-weight:600}
+.ev{font-size:12px;color:var(--mute);font-style:italic}
+.more{display:block;margin:14px auto}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.form{display:grid;gap:12px}
+.form label{display:grid;gap:4px;font-size:14px;font-weight:600}
+.form label span{font-weight:400;color:var(--mute);font-size:13px}
+.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.ref{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start}
+.ref .txt{font-size:14px;overflow-wrap:anywhere;white-space:pre-wrap}
+.ref .ctl{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.ref .ctl button{min-height:30px;padding:2px 8px;font-size:13px}
+.ref.off .txt{opacity:.45}
+.warn{color:var(--bad);font-size:12px}
+.hist{font-size:13px;border-top:1px solid var(--line);padding:8px 0}
+.hist code{display:block;font-size:12px;color:var(--mute);overflow-wrap:anywhere;margin-top:2px}
+.empty{text-align:center;padding:50px 16px}
+.empty h1{font-size:34px}
+.empty .bar{justify-content:center;margin-top:18px}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:grid;place-items:center;z-index:20;padding:16px}
+#modal[hidden]{display:none}
+.dlg{background:var(--bg);border-radius:14px;max-width:640px;width:100%;max-height:90vh;overflow:auto;padding:20px}
+.dlg h2{margin-top:0}
+.dlg h3{font-size:16px;margin:18px 0 8px;border-top:1px solid var(--line);padding-top:14px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#16181d;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:30;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.on{opacity:1}
+@media(max-width:600px){h1{font-size:24px}.card{grid-template-columns:40px minmax(0,1fr);padding:10px}.sc{width:40px;height:40px;font-size:15px}.brand{font-size:15px}.ref{grid-template-columns:auto minmax(0,1fr)}.ref .ctl{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">Paper Collector</div>
+  <nav id="nav"></nav>
+  <div class="r"><button id="syncBtn" class="sync" title="동기화">동기화 꺼짐</button><button id="setBtn">설정</button></div>
+</header>
+<main id="main"><p class="mute">불러오는 중…</p></main>
+<div id="modal" hidden></div>
+<div id="toast"></div>
+<input type="file" id="fileIn" accept=".json,application/json" hidden>
+
+<script>
+{
+/* ============ 기본 도구 ============ */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const today = () => ymd(new Date());
+const daysAgo = (dateStr, n) => { const d = dateStr ? new Date(dateStr + 'T00:00:00') : new Date(); d.setDate(d.getDate() - n); return ymd(d); };
+const hhmm = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const normT = s => String(s || '').toLowerCase().replace(/<[^>]+>/g, '').replace(/[^a-z0-9가-힣]+/g, '');
+const stripTags = s => String(s || '').replace(/<[^>]+>/g, '').replace(/\s+\n/g, '\n').trim();
+const b64enc = s => { const b = new TextEncoder().encode(s); let x = ''; for (let i = 0; i < b.length; i += 0x8000) x += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(x); };
+const b64dec = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0)));
+
+let toastT;
+function toast(msg, ms = 3000) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
+function prog(msg) { const p = $('#prog'); if (p) p.textContent = msg || ''; }
+
+/* ============ 저장소 (이 기기) ============ */
+const idb = (() => {
+  let p;
+  const open = () => p || (p = new Promise((res, rej) => { const r = indexedDB.open('paper-collector', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  return {
+    get: async k => { const d = await open(); return new Promise((res, rej) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
+    set: async (k, v) => { const d = await open(); return new Promise((res, rej) => { const tx = d.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); }
+  };
+})();
+
+let CFG = {}; try { CFG = JSON.parse(localStorage.getItem('pc_cfg') || '{}'); } catch (e) {}
+const saveCfg = () => { try { localStorage.setItem('pc_cfg', JSON.stringify(CFG)); } catch (e) {} };
+let UI = { pid: null, tab: 'papers', filter: 'rec', sort: 'score', q: '', shown: 30, open: null, refStyle: 'vancouver', refNum: true, refOnlyUse: true };
+try { Object.assign(UI, JSON.parse(localStorage.getItem('pc_ui') || '{}')); } catch (e) {}
+const saveUI = () => { try { localStorage.setItem('pc_ui', JSON.stringify(UI)); } catch (e) {} };
+
+let DB = { v: 1, projects: {}, papers: {} };
+let META = { sha: null, dirty: false };
+let editSeq = 0;
+
+const projects = () => Object.values(DB.projects).filter(p => !p.deleted).sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+const papersOf = pid => Object.values(DB.papers).filter(x => x.pid === pid && !x.deleted);
+const curProj = () => DB.projects[UI.pid] && !DB.projects[UI.pid].deleted ? DB.projects[UI.pid] : null;
+
+let persistT;
+function commit(o = {}) {
+  editSeq++; META.dirty = true;
+  clearTimeout(persistT); persistT = setTimeout(persist, 250);
+  scheduleSync();
+  if (!o.quiet) render();
+}
+async function persist() { try { await idb.set('db', DB); await idb.set('meta', META); } catch (e) { console.warn(e); } }
+const touch = o => { o.u = Date.now(); return o; };
+
+function merge(a, b) {
+  const out = { v: 1, projects: {}, papers: {} };
+  for (const k of ['projects', 'papers']) {
+    const A = (a && a[k]) || {}, B = (b && b[k]) || {};
+    for (const id of new Set([...Object.keys(A), ...Object.keys(B)])) {
+      const x = A[id], y = B[id];
+      out[k][id] = !x ? y : !y ? x : ((y.u || 0) > (x.u || 0) ? y : x);
+    }
+  }
+  return out;
+}
+
+/* ============ GitHub 동기화 ============ */
+const ghOn = () => !!(CFG.ghRepo && CFG.ghToken);
+const ghUrl = () => `https://api.github.com/repos/${CFG.ghRepo.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '')}/contents/${encodeURIComponent(CFG.ghPath || 'data.json')}`;
+const ghH = acc => ({ Authorization: 'Bearer ' + CFG.ghToken.trim(), Accept: acc || 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' });
+const ghErr = s => s === 401 ? '토큰이 맞지 않거나 만료됐어요' : s === 403 ? '토큰에 이 저장소 쓰기 권한이 없어요' : s === 404 ? '저장소를 찾을 수 없어요 (이름·토큰 권한 확인)' : 'GitHub 오류 ' + s;
+async function ghPull() {
+  const r = await fetch(ghUrl(), { headers: ghH(), cache: 'no-store' });
+  if (r.status === 404) {
+    const rr = await fetch(ghUrl().replace(/\/contents\/.*/, ''), { headers: ghH(), cache: 'no-store' });
+    if (!rr.ok) throw new Error(ghErr(rr.status));
+    return { sha: null, data: null };
+  }
+  if (!r.ok) throw new Error(ghErr(r.status));
+  const j = await r.json();
+  let txt;
+  if (j.content && j.encoding === 'base64') txt = b64dec(j.content);
+  else { const r2 = await fetch(ghUrl(), { headers: ghH('application/vnd.github.raw+json'), cache: 'no-store' }); if (!r2.ok) throw new Error(ghErr(r2.status)); txt = await r2.text(); }
+  return { sha: j.sha, data: JSON.parse(txt) };
+}
+async function ghPush(sha) {
+  const body = { message: 'sync ' + new Date().toISOString(), content: b64enc(JSON.stringify(DB)) };
+  if (sha) body.sha = sha;
+  const r = await fetch(ghUrl(), { method: 'PUT', headers: { ...ghH(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.status === 409 || r.status === 422) return null;
+  if (!r.ok) throw new Error(ghErr(r.status));
+  return (await r.json()).content.sha;
+}
+let syncing = false, syncAgain = false, syncT;
+function scheduleSync(ms = 3000) { if (!ghOn()) return; clearTimeout(syncT); syncT = setTimeout(sync, ms); }
+function setSync(cls, txt) { const b = $('#syncBtn'); b.className = 'sync ' + cls; b.textContent = txt; }
+async function sync() {
+  if (!ghOn()) { setSync('', '동기화 꺼짐'); return; }
+  if (syncing) { syncAgain = true; return; }
+  syncing = true; setSync('busy', '동기화 중…');
+  try {
+    for (let i = 0; i < 3; i++) {
+      const r = await ghPull();
+      if (r.data && r.sha !== META.sha) { DB = merge(DB, r.data); await persist(); safeRender(); }
+      if (!META.dirty && r.data) { META.sha = r.sha; break; }
+      const seq = editSeq;
+      const sha = await ghPush(r.sha);
+      if (sha) { META.sha = sha; META.dirty = editSeq !== seq; break; }
+    }
+    await persist();
+    setSync('ok', '동기화됨 ' + hhmm());
+  } catch (e) { setSync('err', '동기화 실패'); $('#syncBtn').title = e.message; toast('동기화 실패: ' + e.message, 5000); }
+  finally { syncing = false; if (syncAgain || META.dirty) { syncAgain = false; if (META.dirty) scheduleSync(1500); } }
+}
+
+/* ============ 논문 DB 검색 ============ */
+const EU = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/';
+async function getJSON(u, o) { const r = await fetch(u, o); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+async function getText(u) { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }
+const ncbiKey = () => CFG.ncbiKey ? '&api_key=' + encodeURIComponent(CFG.ncbiKey) : '';
+
+async function pmSearch(term, mindate, retmax, sort = 'pub_date') {
+  let u = `${EU}esearch.fcgi?db=pubmed&retmode=json&sort=${sort}&retmax=${retmax}&term=${encodeURIComponent(term)}${ncbiKey()}`;
+  if (mindate) u += `&datetype=edat&mindate=${mindate.replace(/-/g, '/')}&maxdate=3000`;
+  const j = await getJSON(u);
+  if (j.esearchresult?.ERROR) throw new Error(j.esearchresult.ERROR);
+  return { count: +j.esearchresult.count, ids: j.esearchresult.idlist || [] };
+}
+async function pmFetch(ids, onStep) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    onStep && onStep(i, ids.length);
+    const x = await getText(`${EU}efetch.fcgi?db=pubmed&retmode=xml&id=${ids.slice(i, i + 100).join(',')}${ncbiKey()}`);
+    const doc = new DOMParser().parseFromString(x, 'text/xml');
+    doc.querySelectorAll('PubmedArticle').forEach(a => out.push(parsePm(a)));
+    await sleep(CFG.ncbiKey ? 150 : 400);
+  }
+  return out;
+}
+function parsePm(a) {
+  const t = s => a.querySelector(s)?.textContent?.trim() || '';
+  const abstract = [...a.querySelectorAll('Abstract > AbstractText')].map(e => (e.getAttribute('Label') ? e.getAttribute('Label') + ': ' : '') + e.textContent.trim()).join('\n');
+  const authors = [...a.querySelectorAll('AuthorList > Author')].map(e => {
+    const g = s => e.querySelector(s)?.textContent?.trim() || '';
+    return g('CollectiveName') ? { collective: g('CollectiveName') } : { last: g('LastName'), first: g('ForeName'), initials: g('Initials') };
+  });
+  const pd = a.querySelector('PubmedData PubMedPubDate[PubStatus="pubmed"]');
+  const date = pd ? `${pd.querySelector('Year')?.textContent}-${pad(pd.querySelector('Month')?.textContent || 1)}-${pad(pd.querySelector('Day')?.textContent || 1)}` : '';
+  const doi = (a.querySelector('ArticleIdList > ArticleId[IdType="doi"]') || a.querySelector('ELocationID[EIdType="doi"]'))?.textContent?.trim() || '';
+  return {
+    pmid: t('MedlineCitation > PMID'), title: t('ArticleTitle'), abstract, authors,
+    journal: t('Journal > Title'), journalAbbr: t('Journal > ISOAbbreviation') || t('MedlineJournalInfo > MedlineTA'),
+    year: t('JournalIssue > PubDate > Year') || (t('JournalIssue > PubDate > MedlineDate').match(/\d{4}/) || [''])[0] || t('ArticleDate > Year'),
+    month: t('JournalIssue > PubDate > Month'), volume: t('JournalIssue > Volume'), issue: t('JournalIssue > Issue'),
+    pages: t('Pagination > MedlinePgn') || t('ELocationID[EIdType="pii"]'), doi: doi.toLowerCase(),
+    pubTypes: [...a.querySelectorAll('PublicationType')].map(e => e.textContent), date, src: 'PubMed'
+  };
+}
+
+function splitName(full) {
+  const w = String(full || '').trim().split(/\s+/);
+  if (w.length < 2) return { last: w[0] || '', first: '', initials: '' };
+  const last = w.pop(); const first = w.join(' ');
+  return { last, first, initials: w.map(x => x[0]?.toUpperCase() || '').join('') };
+}
+function oaAbstract(inv) {
+  if (!inv) return '';
+  const arr = [];
+  for (const [w, pos] of Object.entries(inv)) for (const p of pos) arr[p] = w;
+  return arr.filter(Boolean).join(' ');
+}
+async function oaSearch(q, from, n, filter) {
+  let u = `https://api.openalex.org/works?per-page=${Math.min(n, 200)}&select=id,doi,title,publication_year,publication_date,authorships,primary_location,abstract_inverted_index,biblio,ids,type`;
+  if (q) u += '&search=' + encodeURIComponent(q);
+  const fl = [from && `from_publication_date:${from}`, filter].filter(Boolean);
+  if (fl.length) u += '&filter=' + fl.join(',');
+  if (CFG.oaKey) u += '&api_key=' + encodeURIComponent(CFG.oaKey);
+  const j = await getJSON(u);
+  return (j.results || []).map(w => ({
+    oaid: (w.id || '').replace('https://openalex.org/', ''),
+    pmid: (w.ids?.pmid || '').replace(/\D/g, ''),
+    doi: (w.doi || '').replace(/^https?:\/\/doi\.org\//, '').toLowerCase(),
+    title: w.title || '', abstract: oaAbstract(w.abstract_inverted_index),
+    authors: (w.authorships || []).map(x => splitName(x.author?.display_name)),
+    journal: w.primary_location?.source?.display_name || '', journalAbbr: '',
+    year: String(w.publication_year || ''), date: w.publication_date || '',
+    volume: w.biblio?.volume || '', issue: w.biblio?.issue || '',
+    pages: w.biblio?.first_page ? w.biblio.first_page + (w.biblio.last_page && w.biblio.last_page !== w.biblio.first_page ? '-' + w.biblio.last_page : '') : '',
+    src: 'OpenAlex'
+  }));
+}
+async function epSearch(q, from, n) {
+  const qq = from ? `(${q}) AND FIRST_PDATE:[${from} TO 2100-12-31]` : q;
+  const j = await getJSON(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(qq)}&format=json&resultType=core&pageSize=${Math.min(n, 1000)}`);
+  return (j.resultList?.result || []).map(r => ({
+    pmid: r.pmid || '', doi: (r.doi || '').toLowerCase(), epid: r.source + ':' + r.id,
+    title: stripTags(r.title), abstract: stripTags(r.abstractText),
+    authors: (r.authorList?.author || []).map(a => a.collectiveName ? { collective: a.collectiveName } : { last: a.lastName || '', first: a.firstName || '', initials: a.initials || '' }),
+    journal: r.journalInfo?.journal?.title || (r.source === 'PPR' ? (r.bookOrReportDetails?.publisher || 'Preprint') : ''),
+    journalAbbr: r.journalInfo?.journal?.isoabbreviation || '',
+    year: String(r.pubYear || ''), date: r.firstPublicationDate || '',
+    volume: r.journalInfo?.volume || '', issue: r.journalInfo?.issue || '', pages: r.pageInfo || '',
+    src: 'Europe PMC'
+  }));
+}
+
+/* PubMed 검색식 → 일반 검색식 */
+const toText = q => String(q || '').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+const textQuery = p => (p.textQuery || '').trim() || toText(p.query) || p.keywords || p.name;
+const scholarUrl = p => 'https://scholar.google.com/scholar?q=' + encodeURIComponent(textQuery(p).slice(0, 250)) + (p.lastRun ? '&as_ylo=' + p.lastRun.slice(0, 4) : '');
+const rissUrl = p => 'https://www.riss.kr/search/Search.do?isDetailSearch=N&searchGubun=true&query=' + encodeURIComponent(p.keywords || p.name);
+
+/* ============ 수집 ============ */
+function keyOf(x) { return x.pmid ? 'pm' + x.pmid : x.doi ? 'doi:' + x.doi : x.oaid ? 'oa:' + x.oaid : x.epid ? 'ep:' + x.epid : 't:' + normT(x.title).slice(0, 80); }
+function buildIndex(pid) {
+  const ix = { pm: new Map(), doi: new Map(), t: new Map() };
+  for (const p of papersOf(pid)) { if (p.pmid) ix.pm.set(p.pmid, p); if (p.doi) ix.doi.set(p.doi, p); const nt = normT(p.title); if (nt.length > 20) ix.t.set(nt, p); }
+  return ix;
+}
+const META_FIELDS = ['pmid', 'doi', 'title', 'abstract', 'journal', 'journalAbbr', 'year', 'month', 'volume', 'issue', 'pages', 'date'];
+function addFound(pid, x, ix) {
+  if (!x.title) return false;
+  const nt = normT(x.title);
+  const ex = (x.pmid && ix.pm.get(x.pmid)) || (x.doi && ix.doi.get(x.doi)) || (nt.length > 20 && ix.t.get(nt));
+  if (ex) {
+    let ch = false;
+    for (const f of META_FIELDS) if (!ex[f] && x[f]) { ex[f] = x[f]; ch = true; }
+    if (!(ex.authors || []).length && (x.authors || []).length) { ex.authors = x.authors; ch = true; }
+    ex.sources = ex.sources || [];
+    if (!ex.sources.includes(x.src)) { ex.sources.push(x.src); ch = true; }
+    if (ch) touch(ex);
+    return false;
+  }
+  const key = keyOf(x);
+  const p = { pid, key, sources: [x.src], foundAt: new Date().toISOString(), label: null, starred: false, read: false, note: '' };
+  for (const f of META_FIELDS) p[f] = x[f] || '';
+  p.authors = x.authors || [];
+  if (x.pubTypes) p.pubTypes = x.pubTypes;
+  DB.papers[pid + '|' + key] = touch(p);
+  if (p.pmid) ix.pm.set(p.pmid, p); if (p.doi) ix.doi.set(p.doi, p); if (nt.length > 20) ix.t.set(nt, p);
+  return true;
+}
+let busy = false;
+async function collect(p) {
+  if (busy) return toast('다른 작업이 진행 중이에요');
+  busy = true; render();
+  const first = !p.lastRun, max = +p.firstMax || 200;
+  const ix = buildIndex(p.id), rep = [];
+  const src = p.sources || { pubmed: true };
+  try {
+    if (src.pubmed && p.query) {
+      try {
+        prog('PubMed 검색 중…');
+        const r = await pmSearch(p.query, first ? null : daysAgo(p.lastRun, 7), first ? max : 1000);
+        const fresh = r.ids.filter(id => !ix.pm.has(id));
+        const got = await pmFetch(fresh, (i, n) => prog(`PubMed 논문 정보 받는 중… ${i}/${n}`));
+        let n = 0; for (const x of got) if (addFound(p.id, x, ix)) n++;
+        rep.push(`PubMed ${n}편`);
+      } catch (e) { rep.push('PubMed 실패(' + e.message + ')'); }
+    }
+    const tq = textQuery(p);
+    if (src.openalex && tq) {
+      try {
+        prog('OpenAlex 검색 중…');
+        const got = await oaSearch(tq, first ? null : daysAgo(p.lastRun, 30), first ? Math.min(max, 200) : 100);
+        let n = 0; for (const x of got) if (addFound(p.id, x, ix)) n++;
+        rep.push(`OpenAlex ${n}편`);
+      } catch (e) { rep.push('OpenAlex 실패(' + e.message + ')'); }
+    }
+    if (src.europepmc && tq) {
+      try {
+        prog('Europe PMC 검색 중…');
+        const got = await epSearch(tq, first ? null : daysAgo(p.lastRun, 30), first ? max : 100);
+        let n = 0; for (const x of got) if (addFound(p.id, x, ix)) n++;
+        rep.push(`Europe PMC ${n}편`);
+      } catch (e) { rep.push('Europe PMC 실패(' + e.message + ')'); }
+    }
+    if (!rep.length) rep.push('검색식이나 검색 대상을 먼저 정해 주세요');
+    else { p.lastRun = today(); touch(p); }
+    prog('');
+    toast('새 논문: ' + rep.join(' · '), 6000);
+  } finally { busy = false; commit(); }
+}
+
+/* 특정 논문 찾기 (제목·DOI·PMID) */
+async function findPapers(q) {
+  q = q.trim();
+  const doi = ((q.match(/10\.\d{4,9}\/[^\s"<>]+/) || [])[0] || '').replace(/[.,;]$/, '').toLowerCase();
+  const pmid = /^\d{5,9}$/.test(q) ? q : (q.match(/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)/) || [])[1];
+  const out = [], errs = [];
+  if (pmid) out.push(...await pmFetch([pmid]));
+  else {
+    try {
+      let r = await pmSearch(doi ? `${doi}[aid]` : q.replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim() + '[ti]', null, 8, 'relevance');
+      if (!r.ids.length && !doi) { await sleep(350); r = await pmSearch(q, null, 8, 'relevance'); }
+      if (r.ids.length) out.push(...await pmFetch(r.ids));
+    } catch (e) { errs.push('PubMed'); }
+    try { out.push(...await oaSearch(doi ? '' : q, null, 8, doi ? 'doi:https://doi.org/' + doi : '')); } catch (e) { errs.push('OpenAlex'); }
+  }
+  const seen = new Set(), items = [];
+  for (const x of out) { const k = x.pmid || x.doi || normT(x.title); if (!x.title || seen.has(k) || (x.doi && seen.has(x.doi)) || seen.has(normT(x.title))) continue; [x.pmid, x.doi, normT(x.title)].filter(Boolean).forEach(z => seen.add(z)); items.push(x); }
+  return { items, errs };
+}
+function lookup(pid, x) { const ix = buildIndex(pid); return (x.pmid && ix.pm.get(x.pmid)) || (x.doi && ix.doi.get(x.doi)) || ix.t.get(normT(x.title)); }
+let findRes = null;
+
+/* 서지정보 채우기 (PubMed) */
+async function fillMeta(list) {
+  const need = list.filter(p => p.pmid && (!p.abstract || !(p.authors || []).length || !p.journalAbbr));
+  if (!need.length) return 0;
+  busy = true;
+  try {
+    const got = await pmFetch([...new Set(need.map(p => p.pmid))], (i, n) => prog(`PubMed에서 초록·서지정보 채우는 중… ${i}/${n}`));
+    const by = new Map(got.map(x => [x.pmid, x]));
+    for (const p of need) {
+      const x = by.get(p.pmid); if (!x) continue;
+      for (const f of META_FIELDS) if (!p[f] && x[f]) p[f] = x[f];
+      if (!(p.authors || []).length) p.authors = x.authors;
+      if (!p.journalAbbr) p.journalAbbr = x.journalAbbr;
+      if (x.pubTypes) p.pubTypes = x.pubTypes;
+      touch(p);
+    }
+  } finally { busy = false; prog(''); }
+  commit();
+  return need.length;
+}
+
+/* ============ 점수: 키워드 + 내 판단 학습 ============ */
+const STOP = new Set('the and for with from that this were was are have has had not but its their our these those than then into onto over under among between within without during after before about which while where when what who whom whose been being also such more most less least other some any each both all may might can could would should will shall study studies result results method methods using used use based data analysis effect effects associated association associations however among aged years year age including include included total group groups compared participants'.split(' '));
+function tokens(s) {
+  const w = String(s || '').toLowerCase().replace(/[^a-z0-9가-힣\s-]/g, ' ').split(/[\s-]+/).filter(x => x.length > 2 && !STOP.has(x)).map(x => x.length > 4 && x.endsWith('s') && !x.endsWith('ss') ? x.slice(0, -1) : x);
+  const out = w.slice(); for (let i = 0; i < w.length - 1; i++) out.push(w[i] + '_' + w[i + 1]);
+  return out;
+}
+function queryGroups(q) {
+  q = String(q || '');
+  const groups = []; let depth = 0, cur = '';
+  const parts = q.split(/(\(|\)|\bAND\b)/);
+  for (const t of parts) {
+    if (t === '(') { depth++; cur += t; } else if (t === ')') { depth--; cur += t; }
+    else if (t === 'AND' && depth === 0) { groups.push(cur); cur = ''; } else cur += t;
+  }
+  groups.push(cur);
+  return groups.map(g => {
+    const terms = [];
+    g.replace(/"([^"]+)"|([A-Za-z][A-Za-z0-9*'-]{2,})/g, (m, ph, w) => { const x = (ph || w || '').toLowerCase(); if (x && !['and', 'or', 'not', 'mh', 'tiab', 'pt', 'majr', 'mesh'].includes(x)) terms.push(x); return m; });
+    return [...new Set(terms)].map(t => new RegExp('\\b' + t.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '\\w*') + (t.endsWith('*') ? '' : '(s|es)?\\b'), 'i'));
+  }).filter(g => g.length);
+}
+function kwScore(p, groups) {
+  if (!groups.length) return null;
+  const t = p.title || '', a = p.abstract || '';
+  let s = 0;
+  for (const g of groups) s += g.some(r => r.test(t)) ? 1 : g.some(r => r.test(a)) ? 0.7 : 0;
+  return Math.round(100 * s / groups.length);
+}
+const scoreCache = new Map();
+function scores(proj) {
+  const ps = papersOf(proj.id);
+  const sig = ps.length + '|' + (proj.query || '') + '|' + (proj.textQuery || '') + '|' + ps.filter(p => p.label !== null || p.starred).map(p => p.key + p.label + p.starred).join(',') + '|' + ps.filter(p => p.abstract).length;
+  const c = scoreCache.get(proj.id);
+  if (c && c.sig === sig) return c;
+  const groups = queryGroups(proj.query || proj.textQuery || '');
+  const kw = new Map(ps.map(p => [p.key, kwScore(p, groups)]));
+  const ml = new Map();
+  const pos = ps.filter(p => p.label === 1 || p.starred), neg = ps.filter(p => p.label === 0);
+  let model = null;
+  if (pos.length >= 3 && ps.length >= 10) {
+    const docs = ps.map(p => tokens((p.title + ' ') .repeat(2) + (p.abstract || '')));
+    const df = new Map(); docs.forEach(d => new Set(d).forEach(t => df.set(t, (df.get(t) || 0) + 1)));
+    const vocab = new Map(); for (const [t, n] of df) if (n >= 2) vocab.set(t, vocab.size);
+    const N = docs.length;
+    const keys = [...vocab.keys()];
+    const X = docs.map(d => {
+      const tf = new Map(); d.forEach(t => { const i = vocab.get(t); if (i !== undefined) tf.set(i, (tf.get(i) || 0) + 1); });
+      let nrm = 0; const v = [];
+      for (const [i, n] of tf) { const w = (1 + Math.log(n)) * Math.log(1 + N / df.get(keys[i])); v.push([i, w]); nrm += w * w; }
+      nrm = Math.sqrt(nrm) || 1; v.forEach(e => e[1] /= nrm);
+      return v;
+    });
+    const y = ps.map(p => (p.label === 1 || p.starred) ? 1 : 0);
+    const wt = ps.map(p => (p.label === 1 || p.starred) ? 1 : p.label === 0 ? 1 : 0.25);
+    const posW = wt.reduce((s, w, i) => s + (y[i] ? 0 : w), 0) / Math.max(1, pos.length);
+    const W = new Float64Array(vocab.size); let b = 0;
+    const lr = 0.8, l2 = 1e-3;
+    for (let ep = 0; ep < 120; ep++) {
+      const G = new Float64Array(vocab.size); let gb = 0, tot = 0;
+      for (let i = 0; i < N; i++) {
+        let z = b; for (const [j, v] of X[i]) z += W[j] * v;
+        const pr = 1 / (1 + Math.exp(-z)); const w = y[i] ? wt[i] * posW : wt[i];
+        const g = (pr - y[i]) * w; tot += w;
+        for (const [j, v] of X[i]) G[j] += g * v; gb += g;
+      }
+      for (let j = 0; j < W.length; j++) W[j] -= lr * (G[j] / tot + l2 * W[j]);
+      b -= lr * gb / tot;
+    }
+    ps.forEach((p, i) => { let z = b; for (const [j, v] of X[i]) z += W[j] * v; ml.set(p.key, Math.round(100 / (1 + Math.exp(-z)))); });
+    model = { pos: pos.length, neg: neg.length };
+  }
+  const fin = new Map();
+  for (const p of ps) {
+    const k = kw.get(p.key), m = ml.get(p.key), a = typeof p.aiScore === 'number' ? p.aiScore : null;
+    let s = m != null ? (k != null ? 0.65 * m + 0.35 * k : m) : (k ?? 50);
+    if (a != null) s = (s + a) / 2;
+    fin.set(p.key, Math.round(s));
+  }
+  const out = { sig, kw, ml, fin, model, groups: groups.length };
+  scoreCache.set(proj.id, out);
+  return out;
+}
+
+/* ============ Gemini (필요할 때만) ============ */
+const gmOn = () => !!CFG.gmKey;
+async function gemini(prompt) {
+  if (!gmOn()) throw new Error('설정에서 Gemini API 키를 먼저 넣어 주세요');
+  const model = (CFG.gmModel || 'gemini-2.5-flash').replace(/^models\//, '');
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': CFG.gmKey.trim() },
+    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(r.status === 429 ? '무료 사용량을 잠시 초과했어요. 1분 뒤 다시 시도하세요' : (j.error?.message || 'HTTP ' + r.status));
+  const txt = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').replace(/^\s*```(json)?/, '').replace(/```\s*$/, '');
+  try { return JSON.parse(txt); } catch (e) { throw new Error('AI 답을 읽지 못했어요'); }
+}
+async function gmModels() {
+  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': CFG.gmKey.trim() } });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
+  return (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name)).map(m => ({ id: m.name.replace('models/', ''), name: m.displayName || m.name }));
+}
+async function aiQuery(p, form) {
+  return gemini(`너는 의학·보건·사회과학 분야의 체계적 문헌검색 전문가다. 아래 연구 프로젝트에 맞는 검색식을 만들어라.
+프로젝트 이름: ${form.name}
+목적: ${form.purpose === 'review' ? '종설/리뷰 작성' : '새 논문 모니터링'}
+키워드: ${form.keywords}
+설명:
+${form.description}
+현재 PubMed 검색식: ${form.query || '(없음)'}
+
+요구사항:
+- pubmed: PubMed 검색식. 개념마다 MeSH([mh])와 자유어([tiab])를 OR로 묶고, 개념끼리 AND로 연결. 설명에 "제한 없음"처럼 적힌 조건은 넣지 말고, 지나치게 좁히지 말 것.
+- text: OpenAlex·Europe PMC에서 쓸 영어 불리언 검색식. 따옴표 구문, AND, OR, 괄호만 쓰고 필드 태그는 쓰지 말 것. 400자 이내.
+- explain: 검색식 구성을 한국어 2~4문장으로 설명.
+JSON으로만 답하라: {"pubmed":"...","text":"...","explain":"..."}`);
+}
+const CMP = [['question', '연구 질문'], ['population', '대상'], ['data', '자료'], ['method', '방법'], ['variables', '변수'], ['results', '결과']];
+async function aiPaper(proj, p) {
+  if (!p.abstract && p.pmid) await fillMeta([p]);
+  const r = await gemini(`너는 연구자의 문헌검토를 돕는 조교다. 아래 연구 프로젝트를 기준으로 논문을 평가하라.
+[프로젝트]
+이름: ${proj.name}
+키워드: ${proj.keywords || ''}
+설명: ${proj.description || ''}
+
+[논문]
+제목: ${p.title}
+저널: ${p.journal || ''} (${p.year || ''})
+초록: ${p.abstract || '(초록 없음)'}
+
+JSON으로만 답하라:
+{"score": 0~100 정수(프로젝트와의 관련성),
+ "summary": "한국어 1~2문장 요약",
+ "opinion": "이 프로젝트에서 이 논문을 어떻게 쓰면 좋을지 한국어 1~2문장",
+ "comparison": {"question":항목,"population":항목,"data":항목,"method":항목,"results":항목}}
+항목 = {"judgement":"같음|비슷함|일부 겹침|다름|정보 없음","note":"한국어 한 문장","evidence":"근거가 된 초록 문장을 원문 그대로(없으면 빈 문자열)"}
+초록에 없는 내용은 지어내지 말 것.`);
+  const n = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const abs = n(p.abstract);
+  for (const [k] of CMP) { const c = r.comparison?.[k]; if (c) c.evidence_verified = !c.evidence || abs.includes(n(c.evidence).replace(/\.$/, '')); }
+  p.ai = { summary: r.summary || '', opinion: r.opinion || '', comparison: r.comparison || {}, at: new Date().toISOString() };
+  if (Number.isFinite(+r.score)) p.aiScore = Math.max(0, Math.min(100, Math.round(+r.score)));
+  touch(p);
+}
+
+/* ============ 레퍼런스 형식 ============ */
+const STYLES = { vancouver: 'Vancouver (NLM)', ama: 'AMA 11판', apa: 'APA 7판', bibtex: 'BibTeX', ris: 'RIS (EndNote·Zotero)' };
+const inits = a => a.initials || String(a.first || '').split(/[\s-]+/).filter(Boolean).map(w => w[0].toUpperCase()).join('');
+const endDot = s => { s = String(s || '').trim(); return /[.?!]$/.test(s) ? s : s + '.'; };
+function fmtRef(p, style) {
+  const A = p.authors || [], j = p.journalAbbr || p.journal || '', vol = p.volume || '', iss = p.issue || '', pg = p.pages || '', y = p.year || '';
+  const doi = p.doi || '';
+  if (style === 'vancouver' || style === 'ama') {
+    const nm = a => a.collective || `${a.last} ${inits(a)}`.trim();
+    const lim = style === 'ama' ? 3 : 6;
+    const au = A.length > 6 ? A.slice(0, lim).map(nm).join(', ') + ', et al' : A.map(nm).join(', ');
+    const vi = vol + (iss ? `(${iss})` : '') + (pg ? ':' + pg : '');
+    const date = style === 'vancouver' ? y + (p.month ? ' ' + p.month : '') : y;
+    const tail = `${date}${vi ? ';' + vi : ''}.${doi ? ' doi:' + doi : ''}`;
+    const jj = style === 'ama' ? `<i>${esc(j)}</i>` : esc(j);
+    return { t: `${au ? au + '. ' : ''}${endDot(p.title)} ${j}. ${tail}`, h: `${esc(au ? au + '. ' : '')}${esc(endDot(p.title))} ${jj}. ${esc(tail)}` };
+  }
+  if (style === 'apa') {
+    const nm = a => a.collective || `${a.last}, ${inits(a).split('').map(c => c + '.').join(' ')}`.replace(/, $/, '');
+    const L = A.length > 20 ? [...A.slice(0, 19).map(nm), '… ' + nm(A[A.length - 1])] : A.map(nm);
+    const au = L.length > 1 ? L.slice(0, -1).join(', ') + ', & ' + L[L.length - 1] : (L[0] || '');
+    const jn = p.journal || j;
+    const vi = (vol ? `, ${vol}` : '') + (iss ? `(${iss})` : '') + (pg ? `, ${pg}` : '');
+    const d = doi ? ` https://doi.org/${doi}` : '';
+    return { t: `${au} (${y || 'n.d.'}). ${endDot(p.title)} ${jn}${vi}.${d}`, h: `${esc(au)} (${esc(y || 'n.d.')}). ${esc(endDot(p.title))} <i>${esc(jn)}</i>${vol ? `, <i>${esc(vol)}</i>` : ''}${esc((iss ? `(${iss})` : '') + (pg ? `, ${pg}` : ''))}.${esc(d)}` };
+  }
+  if (style === 'bibtex') {
+    const key = ((A[0]?.last || A[0]?.collective || 'ref').replace(/[^A-Za-z]/g, '') + y) || 'ref';
+    const f = [['author', A.map(a => a.collective ? `{${a.collective}}` : `${a.last}, ${a.first || inits(a)}`).join(' and ')], ['title', p.title], ['journal', p.journal || j], ['year', y], ['volume', vol], ['number', iss], ['pages', pg.replace('-', '--')], ['doi', doi], ['pmid', p.pmid]].filter(x => x[1]);
+    const t = `@article{${key},\n` + f.map(([k, v]) => `  ${k} = {${v}}`).join(',\n') + '\n}';
+    return { t, h: esc(t).replace(/\n/g, '<br>') };
+  }
+  const [sp, epg] = pg.split('-');
+  const L = [['TY', 'JOUR'], ...A.map(a => ['AU', a.collective || `${a.last}, ${a.first || inits(a)}`]), ['TI', p.title], ['JO', p.journal || j], ['J2', p.journalAbbr], ['PY', y], ['VL', vol], ['IS', iss], ['SP', sp], ['EP', epg], ['DO', doi], ['AN', p.pmid], ['AB', p.abstract], ['ER', '']].filter(x => x[1] !== undefined && (x[1] !== '' || x[0] === 'ER'));
+  const t = L.map(([k, v]) => `${k}  - ${v}`).join('\n');
+  return { t, h: esc(t).replace(/\n/g, '<br>') };
+}
+const refMissing = p => [!(p.authors || []).length && '저자', !(p.journalAbbr || p.journal) && '저널', !p.year && '연도', !p.volume && '권', !p.pages && '쪽'].filter(Boolean);
+const refsOf = pid => papersOf(pid).filter(p => p.starred).sort((a, b) => (a.refPos ?? 1e9) - (b.refPos ?? 1e9) || String(a.starAt || '').localeCompare(b.starAt || ''));
+
+/* ============ 가져오기 ============ */
+function parseLegacyAuthors(s) {
+  return String(s || '').split(/\s*;\s*/).filter(Boolean).map(x => { const w = x.trim().split(/\s+/); if (w.length < 2) return { collective: x.trim() }; const ini = w.pop(); return { last: w.join(' '), initials: ini, first: '' }; });
+}
+function importLegacy(L) {
+  let n = 0;
+  for (const e of L.projects || []) {
+    const P = e.project, c = P.current || {}, pid = 'L' + P.id;
+    if (!DB.projects[pid]) {
+      DB.projects[pid] = touch({ id: pid, name: (P.name || '').trim(), purpose: P.purpose || 'monitor', keywords: c.keywords || '', description: c.description || '', query: c.query || '', textQuery: '',
+        sources: { pubmed: true, openalex: false, europepmc: false }, firstMax: 200, lastRun: P.last_run_date || null, createdAt: P.created_at || new Date().toISOString(),
+        history: (P.versions || []).map(v => ({ at: v.created_at, keywords: v.keywords, description: v.description, query: v.query, textQuery: '', note: v.change_note || '' })) });
+    }
+    const refs = new Map((e.refs?.items || []).map(r => [String(r.pmid), r]));
+    for (const pg of e.pages || []) for (const it of pg.items || []) {
+      const key = 'pm' + it.pmid, id = pid + '|' + key;
+      if (DB.papers[id]) continue;
+      const r = refs.get(String(it.pmid)), f = r?.fields || {};
+      DB.papers[id] = touch({ pid, key, pmid: String(it.pmid), doi: (f.doi || '').toLowerCase(), title: it.title || '', abstract: '', journal: f.journal || it.journal || '', journalAbbr: f.journal_abbr || '',
+        year: String(f.year || it.pub_year || ''), month: f.month || '', volume: f.volume || '', issue: f.issue || '', pages: f.pages || '', date: it.entrez_date || '',
+        authors: parseLegacyAuthors(f.authors), sources: ['PubMed'], foundAt: it.found_at || '', label: it.human_label ?? null,
+        starred: !!it.starred, useRef: r ? !!r.use_ref : true, refPos: r?.position ?? null, note: it.note || '', noteAt: it.note_at || '', read: it.status && it.status !== 'new',
+        aiScore: typeof it.ai_score === 'number' ? it.ai_score : null,
+        ai: (it.summary || it.opinion || it.comparison) ? { summary: it.summary || '', opinion: it.opinion || '', comparison: it.comparison || {} } : null });
+      n++;
+    }
+  }
+  return n;
+}
+
+/* ============ 화면 ============ */
+function safeRender() { const a = document.activeElement; if (a && /TEXTAREA|INPUT/.test(a.tagName) && $('#main').contains(a) && a.type !== 'checkbox') { pendingRender = true; return; } render(); }
+let pendingRender = false;
+document.addEventListener('focusout', () => { if (pendingRender) { pendingRender = false; setTimeout(render, 50); } });
+
+function render() {
+  const ps = projects();
+  if (!curProj() && ps.length) UI.pid = ps[0].id;
+  $('#nav').innerHTML = ps.map(p => `<button data-act="proj" data-id="${esc(p.id)}" class="${p.id === UI.pid ? 'on' : ''}">${esc(p.name || '이름 없음')}</button>`).join('') + `<button data-act="newProj">+ 새 프로젝트</button>`;
+  const p = curProj();
+  if (!p) { $('#main').innerHTML = welcome(); return; }
+  const all = papersOf(p.id), refs = all.filter(x => x.starred);
+  $('#main').innerHTML = `
+    <h1>${esc(p.name)}</h1>
+    <div class="mute small">${p.purpose === 'review' ? '종설·리뷰' : '새 논문 모니터링'} · 논문 ${all.length}편 · 마지막 수집 ${esc(p.lastRun || '아직 없음')}</div>
+    <div class="tabs">
+      <button data-act="tab" data-id="papers" class="${UI.tab === 'papers' ? 'on' : ''}">논문</button>
+      <button data-act="tab" data-id="refs" class="${UI.tab === 'refs' ? 'on' : ''}">레퍼런스 ${refs.length}</button>
+      <button data-act="tab" data-id="setup" class="${UI.tab === 'setup' ? 'on' : ''}">검색 설정</button>
+    </div>
+    <div id="prog" class="prog"></div>
+    ${UI.tab === 'refs' ? refsView(p) : UI.tab === 'setup' ? setupView(p) : papersView(p, all)}`;
+  saveUI();
+}
+
+function welcome() {
+  return `<div class="empty"><h1>논문 모으기를 시작해요</h1>
+  <p class="mute">프로젝트마다 검색식을 정해 두면 PubMed·OpenAlex·Europe PMC에서 새 논문을 모아 오고,<br>내가 ⭐·관련·무관으로 고른 것을 학습해 점수를 매겨요.</p>
+  <div class="bar"><button class="pri" data-act="newProj">새 프로젝트</button><button data-act="import">백업 파일 가져오기</button><button data-act="settings">동기화 설정</button></div>
+  <p class="mute small">다른 기기에서 쓰던 데이터가 있으면 설정에서 GitHub 동기화를 먼저 연결하세요.</p></div>`;
+}
+
+const FILTERS = [['rec', '추천', p => p.label !== 0], ['unread', '안 읽음', p => !p.read && p.label !== 0], ['star', '⭐', p => p.starred], ['ok', '관련', p => p.label === 1], ['none', '미판정', p => p.label === null || p.label === undefined], ['bad', '무관', p => p.label === 0], ['all', '전체', () => true]];
+function papersView(p, all) {
+  const S = scores(p), src = p.sources || {};
+  const f = FILTERS.find(x => x[0] === UI.filter) || FILTERS[0];
+  const q = UI.q.trim().toLowerCase();
+  let list = all.filter(f[2]);
+  if (q) list = list.filter(x => (x.title + ' ' + (x.abstract || '') + ' ' + (x.note || '') + ' ' + (x.journal || '')).toLowerCase().includes(q));
+  const by = { score: (a, b) => S.fin.get(b.key) - S.fin.get(a.key), new: (a, b) => String(b.date || b.year).localeCompare(String(a.date || a.year)), found: (a, b) => String(b.foundAt).localeCompare(String(a.foundAt)) };
+  list.sort(by[UI.sort] || by.score);
+  const shown = list.slice(0, UI.shown);
+  const info = S.model ? `점수 = 내 판단 학습(관련 ${S.model.pos} · 무관 ${S.model.neg}) + 검색식 키워드 일치${all.some(x => x.aiScore != null) ? ' + AI 점수(있을 때)' : ''}` : `점수 = 검색식 키워드 일치. ⭐나 관련을 3편 이상 고르면 내 판단을 학습해 점수가 정확해져요.`;
+  return `
+  <div class="bar">
+    <button class="pri" data-act="collect" ${busy ? 'disabled' : ''}>${busy ? '수집 중…' : '지금 수집'}</button>
+    <label class="src"><input type="checkbox" data-act="src" data-id="pubmed" ${src.pubmed ? 'checked' : ''}>PubMed</label>
+    <label class="src"><input type="checkbox" data-act="src" data-id="openalex" ${src.openalex ? 'checked' : ''}>OpenAlex</label>
+    <label class="src"><input type="checkbox" data-act="src" data-id="europepmc" ${src.europepmc ? 'checked' : ''}>Europe PMC</label>
+    <span class="grow"></span>
+    <a href="${esc(scholarUrl(p))}" target="_blank" rel="noopener">Google Scholar ↗</a>
+    <a href="${esc(rissUrl(p))}" target="_blank" rel="noopener">RISS ↗</a>
+  </div>
+  <div class="bar">
+    <div class="chips">${FILTERS.map(([k, l, fn]) => `<button class="chip ${UI.filter === k ? 'on' : ''}" data-act="filter" data-id="${k}">${l} ${all.filter(fn).length}</button>`).join('')}</div>
+  </div>
+  <div class="bar">
+    <input id="q" type="search" placeholder="제목·초록·메모 검색" value="${esc(UI.q)}" style="max-width:320px">
+    <select id="sort" style="max-width:160px"><option value="score" ${UI.sort === 'score' ? 'selected' : ''}>점수순</option><option value="new" ${UI.sort === 'new' ? 'selected' : ''}>출판 최신순</option><option value="found" ${UI.sort === 'found' ? 'selected' : ''}>수집 최신순</option></select>
+    <span class="grow"></span>
+    ${gmOn() ? `<button data-act="aiBatch" ${busy ? 'disabled' : ''}>AI 분석: 보이는 상위 5편</button>` : ''}
+  </div>
+  <div class="info">${info}</div>
+  ${list.length ? `<ol class="list">${shown.map(x => card(p, x, S)).join('')}</ol>${list.length > UI.shown ? `<button class="more" data-act="more">더 보기 (${list.length - UI.shown}편 남음)</button>` : ''}`
+    : `<div class="panel mute">${all.length ? '이 조건에 맞는 논문이 없어요.' : '아직 논문이 없어요. 검색 설정에서 검색식을 정하고 "지금 수집"을 눌러 주세요.'}</div>`}`;
+}
+function card(proj, x, S) {
+  const s = S.fin.get(x.key), open = UI.open === x.key;
+  const h = Math.round(Math.max(0, Math.min(100, s)) * 1.3);
+  const link = x.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${x.pmid}/` : x.doi ? `https://doi.org/${x.doi}` : '';
+  const k = esc(x.key);
+  return `<li class="card ${x.read ? '' : 'unread'} ${x.label === 0 ? 'bad' : ''}" data-key="${k}">
+    <div class="sc" style="--h:${h}" title="키워드 ${S.kw.get(x.key) ?? '-'} · 학습 ${S.ml.get(x.key) ?? '-'} · AI ${x.aiScore ?? '-'}">${s}</div>
+    <div>
+      <div class="t" data-act="open" data-id="${k}">${esc(x.title)}</div>
+      <div class="m">${esc([x.journalAbbr || x.journal, x.year].filter(Boolean).join(' · '))}${(x.sources || []).map(z => `<span class="tag">${esc(z)}</span>`).join('')}${(x.pubTypes || []).some(t => /Review/.test(t)) ? '<span class="tag">Review</span>' : ''}${x.note ? '<span class="tag">메모</span>' : ''}${x.ai ? '<span class="tag">AI</span>' : ''}</div>
+      <div class="acts">
+        <button class="b-star ${x.starred ? 'on' : ''}" data-act="star" data-id="${k}">${x.starred ? '⭐ 레퍼런스' : '☆ 레퍼런스'}</button>
+        <button class="b-ok ${x.label === 1 ? 'on' : ''}" data-act="label" data-v="1" data-id="${k}">관련</button>
+        <button class="b-bad ${x.label === 0 ? 'on' : ''}" data-act="label" data-v="0" data-id="${k}">무관</button>
+        <button data-act="open" data-id="${k}">${open ? '접기' : '초록·메모'}</button>
+        ${gmOn() ? `<button data-act="ai" data-id="${k}">${x.ai ? 'AI 다시 분석' : 'AI 분석'}</button>` : ''}
+        ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${x.pmid ? 'PubMed' : 'DOI'} ↗</a>` : ''}
+      </div>
+      ${open ? `<div class="det">
+        <div class="abs">${x.abstract ? esc(x.abstract) : `<span class="mute">초록이 없어요.</span>${x.pmid ? ' <button data-act="fill" data-id="' + k + '">PubMed에서 가져오기</button>' : ''}`}</div>
+        ${x.ai ? aiBox(x.ai) : ''}
+        <label class="form"><span class="small mute">메모 (자동 저장)</span><textarea data-note="${k}" placeholder="연구 질문, 대상, 핵심 결과, 쓸 곳…">${esc(x.note || '')}</textarea></label>
+      </div>` : ''}
+    </div></li>`;
+}
+function aiBox(a) {
+  const c = a.comparison || {};
+  const rows = CMP.filter(([k]) => c[k]).map(([k, l]) => `<div class="mute">${l}</div><div><span class="j">${esc(c[k].judgement || '')}</span> ${esc(c[k].note || '')}${c[k].evidence ? `<div class="ev">${c[k].evidence_verified === false ? '⚠ 초록에서 찾지 못함 · ' : ''}"${esc(c[k].evidence)}"</div>` : ''}</div>`).join('');
+  return `<div class="ai">${a.summary ? `<div><b>요약</b> ${esc(a.summary)}</div>` : ''}${a.opinion ? `<div><b>활용</b> ${esc(a.opinion)}</div>` : ''}${rows ? `<div class="cmp">${rows}</div>` : ''}</div>`;
+}
+
+function refsView(p) {
+  const all = refsOf(p.id), use = all.filter(x => x.useRef !== false);
+  const list = all;
+  let n = 0;
+  const miss = all.filter(x => refMissing(x).length && x.pmid).length;
+  const fr = findRes && findRes.pid === p.id ? findRes : null;
+  return `
+  <div class="panel">
+    <div class="bar" style="margin:0">
+      <input id="findQ" type="search" placeholder="논문 찾아서 추가: 제목, DOI, PMID 또는 PubMed 주소" value="${esc(fr?.q || '')}" style="flex:1;min-width:220px">
+      <button class="pri" data-act="find" ${fr?.loading ? 'disabled' : ''}>${fr?.loading ? '찾는 중…' : '찾기'}</button>
+    </div>
+    ${fr && !fr.loading ? `<div style="margin-top:10px">${fr.items.length ? `<ol class="list">${fr.items.map((x, i) => {
+      const ex = lookup(p.id, x);
+      const au = (x.authors || []).slice(0, 3).map(a => a.collective || a.last).join(', ') + ((x.authors || []).length > 3 ? ' 외' : '');
+      return `<li class="ref"><span class="tag">${esc(x.src)}</span><div><div class="txt"><b>${esc(x.title)}</b></div><div class="m">${esc([au, x.journalAbbr || x.journal, x.year, x.pmid && 'PMID ' + x.pmid, x.doi].filter(Boolean).join(' · '))}</div></div>
+        <div class="ctl">${ex?.starred ? '<span class="mute small">이미 레퍼런스에 있음</span>' : `<button class="pri" data-act="addFind" data-id="${i}">⭐ 추가</button>`}</div></li>`;
+    }).join('')}</ol>` : `<div class="mute small">찾지 못했어요. 제목을 조금 줄이거나 DOI로 찾아보세요.</div>`}${fr.errs?.length ? `<div class="warn">${esc(fr.errs.join(', '))} 검색 실패</div>` : ''}
+      <div class="bar" style="margin:8px 0 0"><button class="ghost small" data-act="closeFind">검색 결과 닫기</button></div></div>` : ''}
+  </div>
+  <div class="bar">
+    <select id="refStyle" style="max-width:220px">${Object.entries(STYLES).map(([k, v]) => `<option value="${k}" ${UI.refStyle === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <label class="src"><input type="checkbox" id="refNum" ${UI.refNum ? 'checked' : ''}>번호 붙이기</label>
+    <span class="grow"></span>
+    ${miss ? `<button data-act="fillRefs">서지정보 채우기 (${miss}편)</button>` : ''}
+    <button class="pri" data-act="copyRefs" ${use.length ? '' : 'disabled'}>☑ 체크한 ${use.length}편 복사</button>
+  </div>
+  <div class="info">논문 목록에서 ⭐를 누르면 여기에 모여요. ☑ 한 것만 복사되고, ↑↓ 로 순서를 바꿔요.</div>
+  ${list.length ? `<ol class="list">${list.map((x, i) => {
+    const on = x.useRef !== false; const r = fmtRef(x, UI.refStyle); const m = refMissing(x);
+    return `<li class="ref ${on ? '' : 'off'}">
+      <input type="checkbox" style="width:22px;height:22px" data-act="useRef" data-id="${esc(x.key)}" ${on ? 'checked' : ''} aria-label="복사에 포함">
+      <div><div class="txt">${UI.refNum && on ? `<b>${++n}.</b> ` : ''}${r.h}</div>${m.length ? `<div class="warn">빠진 정보: ${m.join(', ')}</div>` : ''}${x.note ? `<div class="mute small" style="margin-top:4px;white-space:pre-wrap">${esc(x.note.slice(0, 160))}${x.note.length > 160 ? '…' : ''}</div>` : ''}</div>
+      <div class="ctl"><button data-act="up" data-id="${esc(x.key)}" ${i ? '' : 'disabled'} aria-label="위로">↑</button><button data-act="down" data-id="${esc(x.key)}" ${i < list.length - 1 ? '' : 'disabled'} aria-label="아래로">↓</button><button data-act="copy1" data-id="${esc(x.key)}">복사</button><button data-act="star" data-id="${esc(x.key)}">⭐ 해제</button></div>
+    </li>`;
+  }).join('')}</ol>` : '<div class="panel mute">아직 ⭐ 한 논문이 없어요.</div>'}`;
+}
+
+let aiSug = null;
+function setupView(p) {
+  const src = p.sources || {};
+  return `
+  <div class="panel form" id="setupForm">
+    <div class="row2">
+      <label>프로젝트 이름<input id="f_name" value="${esc(p.name)}"></label>
+      <label>목적<select id="f_purpose"><option value="monitor" ${p.purpose !== 'review' ? 'selected' : ''}>새 논문 모니터링</option><option value="review" ${p.purpose === 'review' ? 'selected' : ''}>종설·리뷰 작성</option></select></label>
+    </div>
+    <label>키워드 <span>쉼표로 구분 · RISS 검색에도 쓰여요</span><input id="f_keywords" value="${esc(p.keywords || '')}"></label>
+    <label>설명 <span>무엇을 찾고 싶은지 자유롭게. AI 검색식 만들기에 쓰여요</span><textarea id="f_description" rows="5">${esc(p.description || '')}</textarea></label>
+    <label>PubMed 검색식<textarea id="f_query" rows="5">${esc(p.query || '')}</textarea></label>
+    <label>OpenAlex · Europe PMC · Google Scholar 검색식 <span>비워 두면 PubMed 검색식에서 [태그]를 뺀 것을 써요</span><textarea id="f_textQuery" rows="3" placeholder="${esc(toText(p.query))}">${esc(p.textQuery || '')}</textarea></label>
+    <div class="row2">
+      <label>처음 수집할 최대 개수<input id="f_firstMax" type="number" min="10" max="1000" value="${+p.firstMax || 200}"></label>
+      <label>수집 기준일 <span>이 날짜 이후 새 논문만 가져와요 (비우면 처음부터)</span><input id="f_lastRun" type="date" value="${esc(p.lastRun || '')}"></label>
+    </div>
+    <div class="bar">
+      <button class="pri" data-act="saveSetup">저장</button>
+      <button data-act="aiQuery" ${busy ? 'disabled' : ''}>${gmOn() ? 'AI로 검색식 만들기' : 'AI로 검색식 만들기 (Gemini 키 필요)'}</button>
+      <button data-act="countQuery">PubMed 건수 확인</button>
+      <span id="cnt" class="mute small"></span>
+    </div>
+    ${aiSug && aiSug.pid === p.id ? `<div class="ai"><b>AI 제안</b><p>${esc(aiSug.explain)}</p><div class="small"><b>PubMed</b><code style="display:block;white-space:pre-wrap">${esc(aiSug.pubmed)}</code></div><div class="small" style="margin-top:6px"><b>OpenAlex·Europe PMC</b><code style="display:block;white-space:pre-wrap">${esc(aiSug.text)}</code></div><div class="bar" style="margin-top:8px"><button class="pri" data-act="applySug">입력칸에 반영</button><button data-act="dropSug">닫기</button></div></div>` : ''}
+  </div>
+  <h2>변경 기록</h2>
+  <div class="panel">${(p.history || []).length ? [...p.history].reverse().map((h, i) => `<div class="hist"><b>${esc((h.at || '').slice(0, 16).replace('T', ' '))}</b> ${esc(h.note || '')} <button class="ghost small" data-act="restore" data-id="${p.history.length - 1 - i}">이 검색식으로 되돌리기</button><code>${esc(h.query || '')}</code></div>`).join('') : '<span class="mute">아직 기록이 없어요.</span>'}</div>
+  <h2>프로젝트 관리</h2>
+  <div class="bar"><button data-act="delProj" style="color:var(--bad)">이 프로젝트 삭제</button></div>`;
+}
+
+/* ============ 설정 창 ============ */
+function openSettings() {
+  const m = $('#modal');
+  m.innerHTML = `<div class="dlg" role="dialog" aria-label="설정"><h2>설정</h2>
+  <div class="form">
+    <h3>기기 간 동기화 (GitHub 비공개 저장소)</h3>
+    <label>저장소 <span>예: myname/paper-data (비공개로 만드세요)</span><input id="s_ghRepo" value="${esc(CFG.ghRepo || '')}" placeholder="아이디/paper-data"></label>
+    <label>토큰 <span>Fine-grained token · 이 저장소만 · Contents 읽기/쓰기</span><input id="s_ghToken" type="password" value="${esc(CFG.ghToken || '')}" autocomplete="off"></label>
+    <h3>AI (Gemini, 필요할 때만 사용)</h3>
+    <label>Gemini API 키 <span>aistudio.google.com 에서 발급</span><input id="s_gmKey" type="password" value="${esc(CFG.gmKey || '')}" autocomplete="off"></label>
+    <label>모델<div class="bar" style="margin:0"><select id="s_gmModel" style="flex:1"><option value="${esc(CFG.gmModel || 'gemini-2.5-flash')}">${esc(CFG.gmModel || 'gemini-2.5-flash')}</option></select><button data-act="loadModels" type="button">목록 불러오기</button></div></label>
+    <h3>선택 사항</h3>
+    <label>NCBI API 키 <span>있으면 PubMed 수집이 빨라져요</span><input id="s_ncbiKey" type="password" value="${esc(CFG.ncbiKey || '')}" autocomplete="off"></label>
+    <label>OpenAlex API 키 <span>OpenAlex가 키를 요구할 때만</span><input id="s_oaKey" type="password" value="${esc(CFG.oaKey || '')}" autocomplete="off"></label>
+    <p class="small mute">키와 토큰은 이 기기 브라우저에만 저장되고, 동기화 파일에는 들어가지 않아요.</p>
+    <div class="bar"><button class="pri" data-act="saveSettings">저장</button><button data-act="closeModal">닫기</button></div>
+    <h3>데이터</h3>
+    <div class="bar"><button data-act="export">백업 파일 내려받기</button><button data-act="import">백업 파일 가져오기</button></div>
+    <p class="small mute">"백업 파일 가져오기"는 이 앱의 백업과 예전 서버에서 받은 백업(기존서버_백업_가져오기용.json)을 모두 읽어요.</p>
+  </div></div>`;
+  m.hidden = false;
+}
+
+/* ============ 이벤트 ============ */
+const findP = key => DB.papers[UI.pid + '|' + key];
+function readForm() { const g = id => $('#f_' + id)?.value ?? ''; return { name: g('name').trim(), purpose: g('purpose'), keywords: g('keywords').trim(), description: g('description').trim(), query: g('query').trim(), textQuery: g('textQuery').trim(), firstMax: +g('firstMax') || 200, lastRun: g('lastRun') || null }; }
+async function copyText(t, h) {
+  try {
+    if (h && window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([t], { type: 'text/plain' }), 'text/html': new Blob([h], { type: 'text/html' }) })]);
+    else await navigator.clipboard.writeText(t);
+    toast('복사했어요');
+  } catch (e) { toast('복사하지 못했어요: ' + e.message); }
+}
+function moveRef(key, d) {
+  const L = refsOf(UI.pid); const i = L.findIndex(x => x.key === key), j = i + d;
+  if (i < 0 || j < 0 || j >= L.length) return;
+  [L[i], L[j]] = [L[j], L[i]];
+  L.forEach((x, k) => { if (x.refPos !== k + 1) { x.refPos = k + 1; touch(x); } });
+  commit();
+}
+
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const act = el.dataset.act, id = el.dataset.id, p = curProj();
+  if (el.type === 'checkbox' && act !== 'useRef' && act !== 'src') return;
+  switch (act) {
+    case 'proj': UI.pid = id; UI.shown = 30; UI.open = null; render(); window.scrollTo(0, 0); break;
+    case 'tab': UI.tab = id; render(); break;
+    case 'filter': UI.filter = id; UI.shown = 30; render(); break;
+    case 'more': UI.shown += 30; render(); break;
+    case 'newProj': {
+      const np = touch({ id: 'p' + uid(), name: '새 프로젝트', purpose: 'monitor', keywords: '', description: '', query: '', textQuery: '', sources: { pubmed: true, openalex: true, europepmc: false }, firstMax: 200, lastRun: null, createdAt: new Date().toISOString(), history: [] });
+      DB.projects[np.id] = np; UI.pid = np.id; UI.tab = 'setup'; commit(); break;
+    }
+    case 'collect': if (p) collect(p); break;
+    case 'src': if (p) { p.sources = { ...(p.sources || {}), [id]: el.checked }; touch(p); commit({ quiet: true }); } break;
+    case 'open': { const x = findP(id); UI.open = UI.open === id ? null : id; if (x && !x.read) { x.read = true; touch(x); commit(); } else render(); break; }
+    case 'star': {
+      const x = findP(id); if (!x) break;
+      if (x.starred && UI.tab === 'refs' && !confirm('레퍼런스에서 뺄까요?')) break;
+      x.starred = !x.starred;
+      if (x.starred) { x.starAt = new Date().toISOString(); x.useRef = true; x.refPos = refsOf(UI.pid).length + 1; if (x.label === 0) x.label = null; }
+      touch(x); commit();
+      if (x.starred && refMissing(x).length && x.pmid) fillMeta([x]);
+      break;
+    }
+    case 'label': { const x = findP(id); if (!x) break; const v = +el.dataset.v; x.label = x.label === v ? null : v; x.read = true; touch(x); commit(); break; }
+    case 'fill': { const x = findP(id); if (x) { await fillMeta([x]); toast('채웠어요'); } break; }
+    case 'ai': {
+      const x = findP(id); if (!x || !p) break;
+      el.disabled = true; el.textContent = 'AI 분석 중…';
+      try { await aiPaper(p, x); UI.open = x.key; x.read = true; commit(); } catch (err) { toast(err.message, 6000); render(); }
+      break;
+    }
+    case 'aiBatch': {
+      if (!p || busy) break;
+      const keys = [...document.querySelectorAll('.card[data-key]')].map(c => c.dataset.key).map(findP).filter(x => x && !x.ai).slice(0, 5);
+      if (!keys.length) { toast('보이는 논문은 이미 모두 분석했어요'); break; }
+      busy = true; render();
+      try { for (let i = 0; i < keys.length; i++) { prog(`AI 분석 중… ${i + 1}/${keys.length}`); await aiPaper(p, keys[i]); if (i < keys.length - 1) await sleep(4500); } toast(`${keys.length}편 분석했어요`); }
+      catch (err) { toast(err.message, 6000); }
+      finally { busy = false; prog(''); commit(); }
+      break;
+    }
+    case 'useRef': { const x = findP(id); if (x) { x.useRef = el.checked; touch(x); commit(); } break; }
+    case 'up': moveRef(id, -1); break;
+    case 'down': moveRef(id, 1); break;
+    case 'copy1': { const x = findP(id); if (x) { const r = fmtRef(x, UI.refStyle); copyText(r.t, r.h); } break; }
+    case 'copyRefs': {
+      const L = refsOf(UI.pid).filter(x => x.useRef !== false).map(x => fmtRef(x, UI.refStyle));
+      const raw = /bibtex|ris/.test(UI.refStyle);
+      const t = L.map((r, i) => (UI.refNum && !raw ? `${i + 1}. ` : '') + r.t).join(raw ? '\n\n' : '\n');
+      const h = raw ? null : L.map((r, i) => `<p>${UI.refNum ? `${i + 1}. ` : ''}${r.h}</p>`).join('');
+      copyText(t, h); break;
+    }
+    case 'find': {
+      if (!p) break;
+      const q = ($('#findQ')?.value || '').trim(); if (!q) break;
+      findRes = { pid: p.id, q, loading: true, items: [] }; render();
+      try { const r = await findPapers(q); findRes = { pid: p.id, q, items: r.items, errs: r.errs }; }
+      catch (err) { findRes = { pid: p.id, q, items: [], errs: [err.message] }; }
+      render(); break;
+    }
+    case 'closeFind': findRes = null; render(); break;
+    case 'addFind': {
+      const x = findRes?.items?.[+id]; if (!x || !p) break;
+      x.src = x.src || 'PubMed';
+      addFound(p.id, x, buildIndex(p.id));
+      const ex = lookup(p.id, x); if (!ex) break;
+      ex.starred = true; ex.starAt = new Date().toISOString(); ex.useRef = true; ex.read = true;
+      ex.refPos = refsOf(p.id).filter(r => r !== ex).length + 1; if (ex.label === 0) ex.label = null;
+      if (!(ex.sources || []).includes('직접 추가')) ex.sources = [...(ex.sources || []), '직접 추가'];
+      touch(ex); commit(); toast('레퍼런스에 추가했어요');
+      if (refMissing(ex).length && ex.pmid) fillMeta([ex]);
+      break;
+    }
+    case 'fillRefs': { const n = await fillMeta(refsOf(UI.pid)); toast(n + '편 채웠어요'); break; }
+    case 'saveSetup': {
+      if (!p) break;
+      const f = readForm();
+      const changed = ['keywords', 'description', 'query', 'textQuery'].some(k => (p[k] || '') !== f[k]);
+      if (changed) (p.history = p.history || []).push({ at: new Date().toISOString(), keywords: f.keywords, description: f.description, query: f.query, textQuery: f.textQuery, note: f.query !== (p.query || '') ? '검색식 변경' : '설명·키워드 변경' });
+      Object.assign(p, f); if (!p.name) p.name = '이름 없음';
+      touch(p); commit(); toast('저장했어요'); break;
+    }
+    case 'countQuery': {
+      const q = $('#f_query').value.trim(); if (!q) break;
+      $('#cnt').textContent = '확인 중…';
+      try { const r = await pmSearch(q, null, 0); $('#cnt').textContent = `PubMed 전체 ${r.count.toLocaleString()}건`; } catch (err) { $('#cnt').textContent = '오류: ' + err.message; }
+      break;
+    }
+    case 'aiQuery': {
+      if (!p) break;
+      if (!gmOn()) { openSettings(); toast('Gemini API 키를 넣어 주세요'); break; }
+      const f = readForm(); el.disabled = true; el.textContent = 'AI가 만드는 중…';
+      try { const r = await aiQuery(p, f); aiSug = { pid: p.id, ...r, form: f }; } catch (err) { toast(err.message, 6000); }
+      render(); if (aiSug?.form) for (const [k, v] of Object.entries(aiSug.form)) { const i = $('#f_' + k); if (i && k !== 'query' && k !== 'textQuery') i.value = v ?? ''; }
+      break;
+    }
+    case 'applySug': { if (!aiSug) break; $('#f_query').value = aiSug.pubmed || ''; $('#f_textQuery').value = aiSug.text || ''; toast('반영했어요. 저장을 눌러야 적용돼요'); break; }
+    case 'dropSug': aiSug = null; render(); break;
+    case 'restore': { const h = p?.history?.[+id]; if (!h) break; $('#f_query').value = h.query || ''; $('#f_textQuery').value = h.textQuery || ''; if (h.keywords != null) $('#f_keywords').value = h.keywords; if (h.description != null) $('#f_description').value = h.description; toast('입력칸에 넣었어요. 저장을 눌러야 적용돼요'); break; }
+    case 'delProj': {
+      if (!p || !confirm(`"${p.name}" 프로젝트와 논문 ${papersOf(p.id).length}편을 삭제할까요?`)) break;
+      p.deleted = true; touch(p); for (const x of papersOf(p.id)) { x.deleted = true; touch(x); }
+      UI.pid = null; UI.tab = 'papers'; commit(); break;
+    }
+    case 'settings': openSettings(); break;
+    case 'closeModal': $('#modal').hidden = true; break;
+    case 'loadModels': {
+      CFG.gmKey = $('#s_gmKey').value.trim();
+      try { const ms = await gmModels(); const cur = CFG.gmModel || ''; $('#s_gmModel').innerHTML = ms.map(m => `<option value="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${esc(m.name)} (${esc(m.id)})</option>`).join(''); toast(ms.length + '개 모델'); } catch (err) { toast('불러오기 실패: ' + err.message, 6000); }
+      break;
+    }
+    case 'saveSettings': {
+      const was = CFG.ghRepo + CFG.ghToken;
+      for (const k of ['ghRepo', 'ghToken', 'gmKey', 'gmModel', 'ncbiKey', 'oaKey']) CFG[k] = ($('#s_' + k)?.value || '').trim();
+      saveCfg(); $('#modal').hidden = true; toast('저장했어요');
+      if (ghOn() && was !== CFG.ghRepo + CFG.ghToken) { META.sha = null; META.dirty = true; sync(); }
+      render(); break;
+    }
+    case 'export': {
+      const b = new Blob([JSON.stringify(DB)], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `paper-collector-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); break;
+    }
+    case 'import': $('#fileIn').click(); break;
+  }
+});
+$('#syncBtn').addEventListener('click', () => ghOn() ? sync() : openSettings());
+$('#setBtn').addEventListener('click', openSettings);
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') $('#modal').hidden = true; });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') $('#modal').hidden = true;
+  if (e.key === 'Enter' && e.target.id === 'findQ') { e.preventDefault(); document.querySelector('[data-act="find"]')?.click(); }
+});
+
+let qT, noteT = {};
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'q') { clearTimeout(qT); qT = setTimeout(() => { UI.q = t.value; UI.shown = 30; const pos = t.selectionStart; render(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); }, 250); }
+  if (t.dataset.note) { const key = t.dataset.note; clearTimeout(noteT[key]); noteT[key] = setTimeout(() => { const x = findP(key); if (x) { x.note = t.value; x.noteAt = new Date().toISOString(); touch(x); commit({ quiet: true }); } }, 600); }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'sort') { UI.sort = t.value; render(); }
+  if (t.id === 'refStyle') { UI.refStyle = t.value; render(); }
+  if (t.id === 'refNum') { UI.refNum = t.checked; render(); }
+});
+$('#fileIn').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    $('#modal').hidden = true;
+    if (j.legacy) {
+      const n = importLegacy(j); UI.pid = null; commit(); toast(`예전 서버 논문 ${n}편을 가져왔어요. 초록·서지정보를 채우는 중…`, 5000);
+      const c = await fillMeta(Object.values(DB.papers).filter(x => x.pid.startsWith('L') && !x.deleted));
+      toast(`가져오기 끝: 논문 ${n}편, 초록·서지정보 ${c}편 채움`, 6000);
+    } else if (j.projects && j.papers) { DB = merge(DB, j); commit(); toast('백업을 합쳤어요'); }
+    else toast('알 수 없는 파일 형식이에요');
+  } catch (err) { toast('가져오기 실패: ' + err.message, 6000); }
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ghOn()) sync(); });
+
+/* ============ 시작 ============ */
+(async () => {
+  try { const d = await idb.get('db'); if (d && d.projects) DB = d; const m = await idb.get('meta'); if (m) META = m; } catch (e) { console.warn(e); }
+  render();
+  if (ghOn()) sync(); else setSync('', '동기화 꺼짐');
+})();
+}
+</script>
+</body>
+</html>
