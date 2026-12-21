@@ -130,6 +130,11 @@ details summary{cursor:pointer;font-weight:600;font-size:14px}
 .mgl li select{width:auto;max-width:150px}
 .mg button{min-height:34px;padding:4px 10px;white-space:nowrap;flex:none}
 .tag.st{border-color:var(--brand);color:var(--brand)}
+.tag.ut{border-color:var(--warn,#b7791f);color:inherit;background:light-dark(#fff8e6,#3a2f12);font-size:12px}
+.chip.ut.on{background:light-dark(#fde9b4,#5a4512);border-color:var(--warn,#b7791f);color:inherit}
+.tagpick{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding:8px;border:1px dashed var(--line);border-radius:8px}
+.tagpick input{flex:1;min-width:220px;font-size:14px;padding:6px 8px}
+.tagedit{display:grid;gap:6px;margin-top:8px}.tagedit div{display:flex;gap:6px;align-items:center}.tagedit input{max-width:260px;font-size:14px;padding:6px 8px}
 @media(max-width:600px){.spec{grid-template-columns:minmax(0,1fr) auto}.spec .sl{grid-column:1/-1}.concept{grid-template-columns:minmax(0,1fr) auto}.concept .cl{grid-column:1/-1;padding:0}.mgl li{flex-wrap:wrap}.top .r button{padding:4px 8px;font-size:13px}.seg button{padding:6px 10px}}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
 </style>
@@ -917,12 +922,17 @@ function entries(list) {
     e.starred = c.some(z => z.starred);
     e.label = c.some(z => z.label === 1) ? 1 : c.every(z => z.label === 0) ? 0 : null;
     e.read = c.some(z => z.read);
+    e.tags = [...new Set(c.flatMap(z => z.tags || []))];
     let best = null;
     for (const z of c) { const pr = DB.projects[z.pid]; if (!pr) continue; const S = scores(pr); const v = { fin: S.fin.get(z.key) ?? 0, kw: S.kw.get(z.key), ml: S.ml.get(z.key) }; if (!best || v.fin > best.fin) best = v; }
     e.sc = best || { fin: 0 };
   }
   return out;
 }
+/* 내 라벨(태그): 글자·이모지 자유. 많이 쓴 순 */
+function tagCounts(list) { const m = new Map(); for (const x of list) for (const t of x.tags || []) m.set(t, (m.get(t) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); }
+const allPapers = () => Object.values(DB.papers).filter(x => !x.deleted && DB.projects[x.pid] && !DB.projects[x.pid].deleted);
+function setTag(cs, t, on) { for (const c of cs) { const has = (c.tags || []).includes(t); if (on && !has) { c.tags = [...(c.tags || []), t]; touch(c); } if (!on && has) { c.tags = c.tags.filter(z => z !== t); touch(c); } } }
 function copiesOf(key) { const all = scopePapers(); const b = all.find(x => x.key === key); if (!b) return []; const id = ident(b); return all.filter(x => ident(x) === id); }
 const findP = key => copiesOf(key)[0];
 
@@ -972,7 +982,9 @@ function papersView() {
   const base = entries(scopePapers()).filter(e => !cut || String(e.x.date || (e.x.year ? e.x.year + '-12-31' : '')).slice(0, 10) >= cut);
   const f = FILTERS.find(x => x[0] === UI.filter) || FILTERS[0];
   const q = UI.q.trim().toLowerCase();
-  let list = base.filter(e => f[2](e, mode));
+  const tagsHere = tagCounts(base.map(e => ({ tags: e.tags })));
+  if (UI.tagF && !tagsHere.some(([t]) => t === UI.tagF)) UI.tagF = '';
+  let list = UI.tagF ? base.filter(e => e.tags.includes(UI.tagF)) : base.filter(e => f[2](e, mode));
   if (q) list = list.filter(e => e.copies.some(x => (x.title + ' ' + (x.abstract || '') + ' ' + (x.note || '') + ' ' + (x.journal || '')).toLowerCase().includes(q)));
   const by = { score: (a, b) => b.sc.fin - a.sc.fin, new: (a, b) => String(b.x.date || b.x.year).localeCompare(String(a.x.date || a.x.year)), found: (a, b) => String(b.x.foundAt).localeCompare(String(a.x.foundAt)) };
   list.sort(by[UI.sort] || by.score);
@@ -999,7 +1011,11 @@ function papersView() {
     <div class="seg" role="group" aria-label="추천 범위">${STRICT.map(([k, l], i) => `<button class="${mode === k ? 'on' : ''}" data-act="strict" data-id="${k}" aria-pressed="${mode === k}">${l}<small>${counts[i]}편</small></button>`).join('')}</div>
     <div class="small mute">${STRICT.find(s => s[0] === mode)[2]}. ⭐·관련으로 고른 논문은 항상 보여요.</div>
   </div>
-  <div class="bar"><div class="chips">${FILTERS.map(([k, l, fn]) => `<button class="chip ${UI.filter === k ? 'on' : ''}" data-act="filter" data-id="${k}">${l} ${base.filter(e => fn(e, mode)).length}</button>`).join('')}</div></div>
+  <div class="bar"><div class="chips">${FILTERS.map(([k, l, fn]) => `<button class="chip ${!UI.tagF && UI.filter === k ? 'on' : ''}" data-act="filter" data-id="${k}">${l} ${base.filter(e => fn(e, mode)).length}</button>`).join('')}</div></div>
+  ${tagsHere.length ? `<div class="bar"><div class="chips"><span class="small mute" style="align-self:center">내 라벨</span>${tagsHere.map(([t, n]) => `<button class="chip ut ${UI.tagF === t ? 'on' : ''}" data-act="tagF" data-v="${esc(t)}">${esc(t)} ${n}</button>`).join('')}<button class="ghost small" data-act="tagEdit">${UI.tagEdit ? '라벨 편집 닫기' : '✏️ 라벨 편집'}</button></div></div>` : ''}
+  ${UI.tagEdit ? `<div class="panel small"><b>라벨 편집</b> <span class="mute">— 이름을 고치고 칸 밖을 누르면 모든 프로젝트의 논문에 바로 반영돼요</span>
+    <div class="tagedit">${tagCounts(allPapers()).map(([t, n]) => `<div><input data-tagren="${esc(t)}" value="${esc(t)}" aria-label="라벨 이름"><span class="mute">${n}편</span><button class="small" data-act="tagDel" data-v="${esc(t)}" style="color:var(--bad)">삭제</button></div>`).join('')}</div></div>` : ''}
+  ${UI.tagF ? `<div class="info">🏷 <b>${esc(UI.tagF)}</b> 라벨을 붙인 논문만 보고 있어요 (추천 범위·필터와 상관없이 모두). <button class="small" data-act="tagF" data-v="${esc(UI.tagF)}">해제</button></div>` : ''}
   <div class="bar">
     <input id="q" type="search" placeholder="제목·초록·메모 검색" value="${esc(UI.q)}" style="max-width:320px">
     <select id="range" style="max-width:150px" aria-label="기간">${[['all', '전체 기간'], ['w1', '최근 1주'], ['m1', '최근 1달'], ['m3', '최근 3달'], ['y1', '최근 1년']].map(([v, l]) => `<option value="${v}" ${(UI.range || 'all') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -1023,15 +1039,17 @@ function card(e) {
     <div class="sc" style="--h:${h}" title="키워드 ${e.sc.kw ?? '-'} · 학습 ${e.sc.ml ?? '-'} · AI ${x.aiScore ?? '-'}">${s}</div>
     <div>
       <div class="t" data-act="open" data-id="${k}">${esc(x.title)}</div>
-      <div class="m">${esc([x.journalAbbr || x.journal, x.year].filter(Boolean).join(' · '))}${subTags}${srcs.map(z => `<span class="tag">${esc(z)}</span>`).join('')}${(x.pubTypes || []).some(t => /Review/.test(t)) ? '<span class="tag">Review</span>' : ''}${note ? '<span class="tag">메모</span>' : ''}${xa ? '<span class="tag">AI</span>' : ''}</div>
+      <div class="m">${esc([x.journalAbbr || x.journal, x.year].filter(Boolean).join(' · '))}${subTags}${srcs.map(z => `<span class="tag">${esc(z)}</span>`).join('')}${(x.pubTypes || []).some(t => /Review/.test(t)) ? '<span class="tag">Review</span>' : ''}${note ? '<span class="tag">메모</span>' : ''}${xa ? '<span class="tag">AI</span>' : ''}${e.tags.map(t => `<span class="tag ut">${esc(t)}</span>`).join('')}</div>
       <div class="acts">
         <button class="b-star ${e.starred ? 'on' : ''}" data-act="star" data-id="${k}">${e.starred ? '⭐ 레퍼런스' : '☆ 레퍼런스'}</button>
         <button class="b-ok ${e.label === 1 ? 'on' : ''}" data-act="label" data-v="1" data-id="${k}">관련</button>
         <button class="b-bad ${e.label === 0 ? 'on' : ''}" data-act="label" data-v="0" data-id="${k}">무관</button>
+        <button class="${UI.tagOpen === x.key ? 'on' : ''}" data-act="tagOpen" data-id="${k}" title="내 라벨 붙이기">🏷 라벨</button>
         <button data-act="open" data-id="${k}">${open ? '접기' : '초록·메모'}</button>
         ${gmOn() ? `<button data-act="ai" data-id="${k}">${xa ? 'AI 다시 분석' : 'AI 분석'}</button>` : ''}
         ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${x.pmid ? 'PubMed' : 'DOI'} ↗</a>` : ''}
       </div>
+      ${UI.tagOpen === x.key ? `<div class="tagpick">${tagCounts(allPapers()).map(([t]) => `<button class="chip ut ${e.tags.includes(t) ? 'on' : ''}" data-act="tagToggle" data-id="${k}" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<input data-newtag="${k}" placeholder="새 라벨: 글자나 이모지 입력 후 Enter (예: 🔥, 방법론 참고, 서론)" aria-label="새 라벨"></div>` : ''}
       ${open ? `<div class="det">
         <div class="abs">${x.abstract ? esc(x.abstract) : `<span class="mute">초록이 없어요.</span>${x.pmid ? ' <button data-act="fill" data-id="' + k + '">PubMed에서 가져오기</button>' : ''}`}</div>
         ${xa ? aiBox(xa) : ''}
@@ -1345,6 +1363,11 @@ document.addEventListener('click', async e => {
     case 'collect': if (p) collect([p]); break;
     case 'collectAll': { const L = subsOf(UI.gid).filter(s => s.query || s.textQuery); if (!L.length) { toast('검색 개념이 있는 세부 프로젝트가 없어요'); break; } collect(L); break; }
     case 'src': if (p) { p.sources = { ...(p.sources || {}), [id]: el.checked }; touch(p); commit({ quiet: true }); } break;
+    case 'tagOpen': UI.tagOpen = UI.tagOpen === id ? null : id; render(); if (UI.tagOpen) document.querySelector(`[data-newtag="${CSS.escape(id)}"]`)?.focus(); break;
+    case 'tagToggle': { const cs = copiesOf(id), t = el.dataset.v; if (!cs.length) break; setTag(cs, t, !cs.every(c => (c.tags || []).includes(t))); commit(); break; }
+    case 'tagF': UI.tagF = UI.tagF === el.dataset.v ? '' : el.dataset.v; UI.shown = 30; render(); break;
+    case 'tagEdit': UI.tagEdit = !UI.tagEdit; render(); break;
+    case 'tagDel': { const t = el.dataset.v, ps = allPapers().filter(x => (x.tags || []).includes(t)); if (!confirm(`"${t}" 라벨을 ${ps.length}편에서 지울까요? (논문은 그대로 있어요)`)) break; setTag(ps, t, false); if (UI.tagF === t) UI.tagF = ''; commit(); break; }
     case 'open': { const cs = copiesOf(id); UI.open = UI.open === id ? null : id; let ch = false; for (const c of cs) if (!c.read) { c.read = true; touch(c); ch = true; } ch ? commit() : render(); break; }
     case 'star': {
       const cs = copiesOf(id); if (!cs.length) break;
@@ -1497,6 +1520,10 @@ $('#manBtn').addEventListener('click', openManager);
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') $('#modal').hidden = true; });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') $('#modal').hidden = true;
+  if (e.key === 'Enter' && e.target.dataset?.newtag && !e.isComposing) {
+    e.preventDefault(); const t = e.target.value.trim().slice(0, 30), cs = copiesOf(e.target.dataset.newtag); if (!t || !cs.length) return;
+    setTag(cs, t, true); commit(); setTimeout(() => document.querySelector(`[data-newtag="${CSS.escape(cs[0].key)}"]`)?.focus(), 0); return;
+  }
   if (e.key === 'Enter' && e.target.id === 'findQ') { e.preventDefault(); document.querySelector('[data-act="find"]')?.click(); }
 });
 
@@ -1519,6 +1546,7 @@ document.addEventListener('change', e => {
   if (t.id === 'refNum') { UI.refNum = t.checked; render(); }
   if (t.id === 'findTarget') UI.findTarget = t.value;
   if (draft && t.id && t.id.startsWith('f_') && t.tagName === 'SELECT') draft.f[t.id.slice(2)] = t.value;
+  if (t.dataset.tagren != null) { const o = t.dataset.tagren, v = t.value.trim().slice(0, 30); if (v && v !== o) { const ps = allPapers().filter(x => (x.tags || []).includes(o)); for (const x of ps) { x.tags = [...new Set(x.tags.map(z => z === o ? v : z))]; touch(x); } if (UI.tagF === o) UI.tagF = v; commit(); } }
   if (t.dataset.gname) { const gg = DB.groups[t.dataset.gname]; if (gg && t.value.trim() && gg.name !== t.value.trim()) { gg.name = t.value.trim(); touch(gg); commit(); } }
   if (t.dataset.pname) { const s = DB.projects[t.dataset.pname]; if (s && t.value.trim() && s.name !== t.value.trim()) { s.name = t.value.trim(); touch(s); commit(); } }
   if (t.dataset.pmove) { const s = DB.projects[t.dataset.pmove]; let to = t.value; if (s && to === '__new') { const g = newGroup(); g.name = s.name; touch(g); to = g.id; } if (s && s.gid !== to) { s.order = subsOf(to).length; s.gid = to; touch(s); if (UI.pid === s.id) UI.gid = s.gid; commit(); openManager(); } }
