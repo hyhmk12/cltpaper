@@ -127,7 +127,7 @@ details summary{cursor:pointer;font-weight:600;font-size:14px}
 .mgl{list-style:none;padding:0;margin:10px 0;display:grid;gap:6px}
 .mgl li input{flex:1}
 .mgl li select{width:auto;max-width:150px}
-.mg button{min-height:34px;padding:4px 10px}
+.mg button{min-height:34px;padding:4px 10px;white-space:nowrap;flex:none}
 .tag.st{border-color:var(--brand);color:var(--brand)}
 @media(max-width:600px){.concept{grid-template-columns:minmax(0,1fr) auto}.concept .cl{grid-column:1/-1;padding:0}.mgl li{flex-wrap:wrap}.top .r button{padding:4px 8px;font-size:13px}.seg button{padding:6px 10px}}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
@@ -1193,7 +1193,7 @@ function openManager() {
   ${gs.map((g, gi) => { const subs = subsOf(g.id); return `<div class="mg">
     <div class="mgh"><input data-gname="${esc(g.id)}" value="${esc(g.name)}" aria-label="큰 프로젝트 이름"><button data-act="gMove" data-id="${esc(g.id)}" data-v="-1" ${gi ? '' : 'disabled'} aria-label="위로">↑</button><button data-act="gMove" data-id="${esc(g.id)}" data-v="1" ${gi < gs.length - 1 ? '' : 'disabled'} aria-label="아래로">↓</button><button data-act="gDel" data-id="${esc(g.id)}" style="color:var(--bad)">삭제</button></div>
     <ol class="mgl">${subs.map((s, si) => `<li><input data-pname="${esc(s.id)}" value="${esc(s.name)}" aria-label="세부 프로젝트 이름"><span class="small mute">${papersOf(s.id).length}편</span>
-      <select data-pmove="${esc(s.id)}" aria-label="옮길 큰 프로젝트">${gs.map(o => `<option value="${esc(o.id)}" ${o.id === g.id ? 'selected' : ''}>${o.id === g.id ? '여기 둠' : '→ ' + esc(o.name)}</option>`).join('')}</select>
+      <select data-pmove="${esc(s.id)}" aria-label="옮길 큰 프로젝트">${gs.map(o => `<option value="${esc(o.id)}" ${o.id === g.id ? 'selected' : ''}>${o.id === g.id ? '여기 둠' : '→ ' + esc(o.name)}</option>`).join('')}<option value="__new">→ 새 큰 프로젝트 만들어 옮기기</option></select>
       <button data-act="pMove" data-id="${esc(s.id)}" data-v="-1" ${si ? '' : 'disabled'} aria-label="위로">↑</button><button data-act="pMove" data-id="${esc(s.id)}" data-v="1" ${si < subs.length - 1 ? '' : 'disabled'} aria-label="아래로">↓</button><button data-act="pDel" data-id="${esc(s.id)}" style="color:var(--bad)">삭제</button></li>`).join('') || '<li class="mute small">세부 프로젝트가 없어요</li>'}</ol>
     <button class="small" data-act="newSubIn" data-id="${esc(g.id)}">+ 세부 프로젝트</button></div>`; }).join('')}
   <div class="bar"><button data-act="newGroupM">+ 큰 프로젝트</button><span class="grow"></span><button class="pri" data-act="closeModal">닫기</button></div></div>`;
@@ -1431,7 +1431,7 @@ document.addEventListener('change', e => {
   if (draft && t.id && t.id.startsWith('f_') && t.tagName === 'SELECT') draft.f[t.id.slice(2)] = t.value;
   if (t.dataset.gname) { const gg = DB.groups[t.dataset.gname]; if (gg && t.value.trim() && gg.name !== t.value.trim()) { gg.name = t.value.trim(); touch(gg); commit(); } }
   if (t.dataset.pname) { const s = DB.projects[t.dataset.pname]; if (s && t.value.trim() && s.name !== t.value.trim()) { s.name = t.value.trim(); touch(s); commit(); } }
-  if (t.dataset.pmove) { const s = DB.projects[t.dataset.pmove]; if (s && s.gid !== t.value) { s.order = subsOf(t.value).length; s.gid = t.value; touch(s); if (UI.pid === s.id) UI.gid = s.gid; commit(); openManager(); } }
+  if (t.dataset.pmove) { const s = DB.projects[t.dataset.pmove]; let to = t.value; if (s && to === '__new') { const g = newGroup(); g.name = s.name; touch(g); to = g.id; } if (s && s.gid !== to) { s.order = subsOf(to).length; s.gid = to; touch(s); if (UI.pid === s.id) UI.gid = s.gid; commit(); openManager(); } }
 });
 $('#fileIn').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
