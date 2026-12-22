@@ -116,6 +116,7 @@ ol.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .pbox div{color:var(--mute);margin-top:3px}.pbox.side{border-style:dashed}.pbox.other{border-color:var(--mute)}.pbox.inc{border-color:var(--ok);background:var(--okBg)}
 .parr{font-size:20px;color:var(--mute)}.pdown{font-size:20px;color:var(--mute);padding-left:110px;line-height:1}
 .exr{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding:8px;border:1px dashed var(--bad);border-radius:8px}
+.duplist{display:grid;gap:8px;max-height:60vh;overflow:auto}.dpair{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:start;padding:8px;border:1px solid var(--line);border-radius:8px;font-weight:400}.dpair>span{grid-column:2}.dcols{display:grid;grid-template-columns:1fr 1fr;gap:10px}.dside .t2{font-weight:600;font-size:14px}@media(max-width:640px){.dcols{grid-template-columns:1fr}}
 .exr.pick{border-style:solid;background:var(--badBg)}.exr.pick kbd{font-size:11px;padding:0 4px;border:1px solid var(--line);border-radius:4px;margin-right:2px;background:var(--card)}
 .exr .chip{font-size:13px;min-height:30px}
 .modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:6px}
@@ -493,16 +494,17 @@ const rissUrl = p => 'https://www.riss.kr/search/Search.do?isDetailSearch=N&sear
 
 /* ============ 수집 ============ */
 function keyOf(x) { return x.pmid ? 'pm' + x.pmid : x.doi ? 'doi:' + x.doi : x.oaid ? 'oa:' + x.oaid : x.epid ? 'ep:' + x.epid : 't:' + normT(x.title).slice(0, 80); }
+const doiK = d => String(d || "").trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, "");
 function buildIndex(pid) {
   const ix = { pm: new Map(), doi: new Map(), t: new Map() };
-  for (const p of papersOf(pid)) { if (p.pmid) ix.pm.set(p.pmid, p); if (p.doi) ix.doi.set(p.doi, p); const nt = normT(p.title); if (nt.length > 20) ix.t.set(nt, p); }
+  for (const p of papersOf(pid)) { if (p.pmid) ix.pm.set(p.pmid, p); if (p.doi) ix.doi.set(doiK(p.doi), p); const nt = normT(p.title); if (nt.length > 20) ix.t.set(nt, p); }
   return ix;
 }
 const META_FIELDS = ['pmid', 'doi', 'title', 'abstract', 'journal', 'journalAbbr', 'year', 'month', 'volume', 'issue', 'pages', 'date'];
 function addFound(pid, x, ix) {
   if (!x.title) return false;
   const nt = normT(x.title);
-  const ex = (x.pmid && ix.pm.get(x.pmid)) || (x.doi && ix.doi.get(x.doi)) || (nt.length > 20 && ix.t.get(nt));
+  const ex = (x.pmid && ix.pm.get(x.pmid)) || (x.doi && ix.doi.get(doiK(x.doi))) || (nt.length > 20 && ix.t.get(nt));
   if (ex) {
     let ch = false;
     for (const f of META_FIELDS) if (!ex[f] && x[f]) { ex[f] = x[f]; ch = true; }
@@ -524,7 +526,54 @@ function addFound(pid, x, ix) {
   if (x.retracted) p.retracted = true;
   if (x.oaid) p.oaid = x.oaid;
   DB.papers[pid + '|' + key] = touch(p);
-  if (p.pmid) ix.pm.set(p.pmid, p); if (p.doi) ix.doi.set(p.doi, p); if (nt.length > 20) ix.t.set(nt, p);
+  if (p.pmid) ix.pm.set(p.pmid, p); if (p.doi) ix.doi.set(doiK(p.doi), p); if (nt.length > 20) ix.t.set(nt, p);
+  return true;
+}
+/* 중복 의심 찾기 — PMID·DOI·제목이 똑같은 건 수집할 때 이미 합쳐요. 여기서는 제목이 거의 같은 것(오타·구두점·부제 차이, 프리프린트↔출판본 등)을 찾아 확인 후 합쳐요 */
+const dupWords = t => String(t || '').toLowerCase().replace(/<[^>]+>/g, '').replace(/[^a-z0-9가-힣]+/g, ' ').trim().split(' ').filter(w => w.length > 1);
+function findDups(pid) {
+  const ps = papersOf(pid).filter(x => x.title), W = new Map(ps.map(x => [x.key, new Set(dupWords(x.title))]));
+  const buckets = new Map(), add = (k, x) => { if (!k) return; if (!buckets.has(k)) buckets.set(k, []); buckets.get(k).push(x); };
+  for (const x of ps) { const w = dupWords(x.title); if (w.length < 4) continue; add('a' + w.slice(0, 4).join(' '), x); add('z' + w.slice(-4).join(' '), x); if (x.doi) add('d' + doiK(x.doi), x); }
+  const seen = new Set(), pairs = [];
+  for (const b of buckets.values()) {
+    if (b.length < 2 || b.length > 50) continue;
+    for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) {
+      const a = b[i], c = b[j], id = [a.key, c.key].sort().join('~'); if (seen.has(id)) continue; seen.add(id);
+      if (a.pmid && c.pmid && a.pmid === c.pmid) continue;
+      const sameDoi = a.doi && c.doi && doiK(a.doi) === doiK(c.doi);
+      const A = W.get(a.key), C = W.get(c.key); let inter = 0; for (const w of A) if (C.has(w)) inter++;
+      const jac = inter / (A.size + C.size - inter || 1), ya = +a.year || 0, yc = +c.year || 0;
+      if (sameDoi || (jac >= 0.85 && (!ya || !yc || Math.abs(ya - yc) <= 1))) pairs.push({ a, c, sim: Math.round(jac * 100), sameDoi });
+    }
+  }
+  return pairs.sort((x, y) => y.sim - x.sim);
+}
+let dupRes = null;
+function openDups(pids) {
+  const pairs = pids.flatMap(findDups); dupRes = pairs;
+  const m = $('#modal');
+  const side = x => `<div class="dside"><div class="t2">${esc(x.title)}</div><div class="small mute">${esc([x.journalAbbr || x.journal, x.year].filter(Boolean).join(' · '))}${x.pmid ? ' · PMID ' + esc(x.pmid) : ''}${x.doi ? ' · ' + esc(x.doi) : ''}</div><div class="small">${(x.sources || []).map(s => `<span class="tag">${esc(s)}</span>`).join('')}${x.label === 1 ? '<span class="tag">포함</span>' : x.label === 0 ? '<span class="tag">제외</span>' : ''}${x.note ? '<span class="tag">메모</span>' : ''}</div></div>`;
+  m.innerHTML = `<div class="dlg wide" role="dialog" aria-label="중복 의심"><h2>🔍 중복 의심 ${pairs.length}쌍</h2>
+    <div class="small mute" style="margin-bottom:8px">PMID·DOI·제목이 똑같은 논문은 수집할 때 이미 하나로 합쳐요. 여기는 제목이 거의 같은 논문이에요 (오타·구두점·부제 차이, 프리프린트와 출판본 등). 같은 논문이 맞으면 체크한 채로 합치세요. 합치면 PMID가 있는 쪽을 남기고, 출처·포함/제외·메모·⭐·라벨은 하나로 모아요.</div>
+    ${pairs.length ? `<div class="duplist">${pairs.map((d, i) => `<label class="dpair"><input type="checkbox" data-dup="${i}" ${d.sim >= 90 || d.sameDoi ? 'checked' : ''}><div class="dcols">${side(d.a)}${side(d.c)}</div><span class="small mute">${d.sameDoi ? 'DOI 같음' : `제목 ${d.sim}% 일치`}</span></label>`).join('')}</div>` : '<div class="panel mute">중복 의심 논문이 없어요 👍</div>'}
+    <div class="bar" style="margin-top:12px"><span class="grow"></span><button data-act="closeModal">닫기</button>${pairs.length ? '<button class="pri" data-act="dupMerge">체크한 쌍 합치기</button>' : ''}</div></div>`;
+  m.hidden = false;
+}
+function mergePair(a, c) {
+  if (a.deleted || c.deleted) return false;
+  const rank = x => (x.pmid ? 4 : 0) + (x.abstract ? 2 : 0) + (x.doi ? 1 : 0);
+  const [keep, drop] = rank(c) > rank(a) ? [c, a] : [a, c];
+  for (const f of META_FIELDS) if (!keep[f] && drop[f]) keep[f] = drop[f];
+  keep.mergedSrc = [...new Set([...(keep.mergedSrc || []), ...(drop.sources || []).filter(s => !(keep.sources || []).includes(s))])];
+  if (keep.label == null && drop.label != null) { keep.label = drop.label; keep.exReason = drop.exReason || keep.exReason; }
+  else if (keep.label === 0 && drop.label === 1) keep.label = 1;
+  keep.starred = keep.starred || drop.starred; keep.read = keep.read || drop.read;
+  if (drop.note && drop.note !== keep.note) { keep.note = [keep.note, drop.note].filter(Boolean).join('\n'); keep.noteAt = new Date().toISOString(); }
+  keep.tags = [...new Set([...(keep.tags || []), ...(drop.tags || [])])];
+  if (!keep.aiScreen && drop.aiScreen) keep.aiScreen = drop.aiScreen;
+  if (!keep.ai && drop.ai) { keep.ai = drop.ai; keep.aiScore = drop.aiScore; }
+  drop.deleted = true; drop.dupOf = keep.key; touch(keep); touch(drop);
   return true;
 }
 let busy = false;
@@ -532,7 +581,11 @@ async function collect(list) {
   if (busy) return toast('다른 작업이 진행 중이에요');
   busy = true; render();
   const reps = [];
-  try { for (const p of list) reps.push((list.length > 1 ? p.name + ': ' : '') + await collectOne(p, list.length > 1 ? p.name + ' — ' : '')); toast('새 논문 — ' + reps.join(' / '), 8000); }
+  try {
+    for (const p of list) reps.push((list.length > 1 ? p.name + ': ' : '') + await collectOne(p, list.length > 1 ? p.name + ' — ' : ''));
+    const nd = list.reduce((a, p) => a + findDups(p.id).length, 0);
+    toast('수집 — ' + reps.join(' / ') + (nd ? ` · 제목이 거의 같은 중복 의심 ${nd}쌍이 있어요 (논문 탭 "🔍 중복 의심")` : ''), 10000);
+  }
   finally { busy = false; prog(''); commit(); }
 }
 /* 출판 연도 범위 (비우면 상관없음) */
@@ -540,6 +593,7 @@ const yrs = p => { const f = +p.yearFrom || 0, t = +p.yearTo || 0; return { f, t
 const yrPm = p => { const y = yrs(p); return y.on ? ` AND ("${y.f || 1800}"[dp] : "${y.t || 3000}"[dp])` : ''; };
 const yrEp = p => { const y = yrs(p); return y.on ? ` AND PUB_YEAR:[${y.f || 1800} TO ${y.t || 3000}]` : ''; };
 const inYrs = (p, x) => { const y = yrs(p), v = +String(x.year || x.date || '').slice(0, 4); return !y.on || !v || ((!y.f || v >= y.f) && (!y.t || v <= y.t)); };
+const dupRep = (s, h, n) => `${s} ${h}건${h > n ? ` (중복·이미 있음 ${h - n}건 제외)` : ''} → 새 ${n}편`;
 async function collectOne(p, pre = '') {
   progPre = pre;
   const first = !p.lastRun, max = isSR(p) ? 9999 : (+p.firstMax || 200);
@@ -555,7 +609,7 @@ async function collectOne(p, pre = '') {
         const fresh = r.ids.filter(id => !ix.pm.has(id));
         const got = await pmFetch(fresh, (i, n) => prog(`PubMed 논문 정보 받는 중… ${i}/${n}`));
         let n = 0; for (const x of got) if (addFound(p.id, x, ix)) n++;
-        rep.push(`PubMed ${n}편`);
+        rep.push(dupRep('PubMed', r.ids.length, n));
       } catch (e) { rep.push('PubMed 실패(' + e.message + ')'); }
     }
     const tq = textQuery(p);
@@ -565,16 +619,16 @@ async function collectOne(p, pre = '') {
         let got = [];
         if (isSR(p) && first) { for (let pg = 1; pg <= 10; pg++) { const part = await oaSearch(tq, oaFrom(null), 200, oaTo, pg); got.push(...part); prog(`OpenAlex 검색 중… ${got.length}편`); if (part.length < 200) break; } }
         else got = await oaSearch(tq, oaFrom(first ? null : daysAgo(p.lastRun, 30)), first ? Math.min(max, 200) : 100, oaTo);
-        let n = 0; for (const x of got) if (inYrs(p, x) && addFound(p.id, x, ix)) n++;
-        rep.push(`OpenAlex ${n}편`);
+        let n = 0, h = 0; for (const x of got) if (inYrs(p, x) && ++h && addFound(p.id, x, ix)) n++;
+        rep.push(dupRep('OpenAlex', h, n));
       } catch (e) { rep.push('OpenAlex 실패(' + e.message + ')'); }
     }
     if (src.europepmc && tq) {
       try {
         prog('Europe PMC 검색 중…');
         const got = await epSearch(yrEp(p) ? `(${tq})${yrEp(p)}` : tq, first ? null : daysAgo(p.lastRun, 30), first ? max : 100);
-        let n = 0; for (const x of got) if (inYrs(p, x) && addFound(p.id, x, ix)) n++;
-        rep.push(`Europe PMC ${n}편`);
+        let n = 0, h = 0; for (const x of got) if (inYrs(p, x) && ++h && addFound(p.id, x, ix)) n++;
+        rep.push(dupRep('Europe PMC', h, n));
       } catch (e) { rep.push('Europe PMC 실패(' + e.message + ')'); }
     }
     if (!rep.length) rep.push('검색 개념이나 검색 대상을 먼저 정해 주세요');
@@ -1312,7 +1366,7 @@ function srSuggest(base) {
   const run = aiRun ? `<span class="small">${esc(aiRun.msg || '')}</span><button class="small" data-act="aiStop">■ 멈추기</button>`
     : `<button class="pri small" data-act="critOpen">🤖 AI 1차 선별</button><span class="small mute">${notYet ? `AI가 아직 안 본 미선별 ${notYet}편` : '미선별 논문은 모두 AI가 봤어요'} · 누르면 선별 기준을 확인하고 시작해요</span>`;
   return `<div class="aisum">
-    <div class="bar" style="margin:0">${run}<span class="grow"></span><button class="small" data-act="prisma">📊 PRISMA 흐름도</button></div>${srCritLine()}
+    <div class="bar" style="margin:0">${run}<span class="grow"></span>${(n => n ? `<button class="small" data-act="dupOpen">🔍 중복 의심 ${n}쌍</button>` : "")(scopeSubs().reduce((a, s) => a + findDups(s.id).length, 0))}<button class="small" data-act="prisma">📊 PRISMA 흐름도</button></div>${srCritLine()}
     ${sc.length ? `<div style="margin-top:8px"><b class="small">🤖 AI 제안</b> <span class="small mute">— 아직 확정 안 됨. 눌러서 목록을 확인하고, 아닌 논문만 체크 해제한 뒤 확정하세요</span>
     <div class="chips" style="margin-top:6px">${[...ex].sort((a, b) => b[1] - a[1]).map(([r, c]) => `<button class="chip sx ${UI.srF === 'aix:' + r ? 'on' : ''}" data-act="srF" data-id="aix:${esc(r)}">제외 제안 · ${esc(r)} ${c}</button>`).join('')}
       ${nIn ? `<button class="chip si ${UI.srF === 'aii' ? 'on' : ''}" data-act="srF" data-id="aii">포함 제안 ${nIn}</button>` : ''}
@@ -1333,13 +1387,15 @@ function prismaCounts() {
   const es = entries(scopePapers().filter(x => isSR(DB.projects[x.pid])));
   const DBS = [['PubMed', 'PubMed'], ['OpenAlex', 'OpenAlex'], ['Europe PMC', 'Europe PMC'], ['Crossref', 'Crossref']];
   const srcOf = e => new Set(e.copies.flatMap(c => c.sources || []));
-  const db = DBS.map(([k, l]) => [l, es.filter(e => srcOf(e).has(k)).length]).filter(([, n]) => n);
+  const srIds = new Set(scopeSubs().filter(isSR).map(s => s.id)), mergedOut = Object.values(DB.papers).filter(x => x.deleted && x.dupOf && srIds.has(x.pid));   // 중복으로 합친 논문도 검색 건수에는 들어가요
+  const db = DBS.map(([k, l]) => [l, es.filter(e => srcOf(e).has(k)).length + mergedOut.filter(x => (x.sources || []).includes(k)).length]).filter(([, n]) => n);
   const fromDb = es.filter(e => DBS.some(([k]) => srcOf(e).has(k)));
   const hits = db.reduce((a, [, n]) => a + n, 0);
   const other = es.filter(e => !DBS.some(([k]) => srcOf(e).has(k)));
   const otherBy = [['참고·인용 (citation searching)', e => srcOf(e).has('참고·인용')], ['직접 추가 (manual)', e => !srcOf(e).has('참고·인용')]].map(([l, f]) => [l, other.filter(f).length]).filter(([, n]) => n);
   const exc = es.filter(e => e.label === 0), inc = es.filter(e => e.label === 1), todo = es.filter(e => e.label == null);
   const rs = new Map(); exc.forEach(e => { const r = e.copies.map(c => c.exReason).find(Boolean) || '사유 미입력'; rs.set(r, (rs.get(r) || 0) + 1); });
+
   return { db, hits, dup: hits - fromDb.length, other, otherBy, screened: es.length, exc: exc.length, reasons: [...rs].sort((a, b) => b[1] - a[1]), inc: inc.length, todo: todo.length, aiUsed: es.some(e => scrOf(e)) };
 }
 function openPrisma() {
@@ -1434,6 +1490,7 @@ function papersView() {
     <span class="grow"></span>
     <a href="${esc(scholarUrl(p))}" target="_blank" rel="noopener">Google Scholar ↗</a>
     <a href="${esc(rissUrl(p))}" target="_blank" rel="noopener">RISS ↗</a>
+    ${!sr && findDups(p.id).length ? `<button data-act="dupOpen">🔍 중복 의심 ${findDups(p.id).length}쌍</button>` : ""}
     <button data-act="addOpen">${UI.addOpen ? '논문 추가 닫기' : '＋ 논문 직접 추가'}</button>`
     : `<button class="pri" data-act="collectAll" ${busy ? 'disabled' : ''}>${busy ? '수집 중…' : `세부 프로젝트 ${subs.length}개 모두 수집`}</button><span class="small mute">같은 논문이 여러 세부 프로젝트에 있으면 하나로 합쳐 보여요</span><span class="grow"></span>${subs.length ? `<button data-act="addOpen">${UI.addOpen ? '논문 추가 닫기' : '＋ 논문 직접 추가'}</button>` : ''}`}
   </div>
@@ -1467,7 +1524,7 @@ function card(e) {
   const subTags = UI.pid ? '' : [...new Set(e.copies.map(c => subName(c.pid)))].map(n => `<span class="tag st">${esc(n)}</span>`).join('');
   const note = e.copies.map(c => c.note).find(Boolean) || '';
   const xa = e.copies.find(c => c.ai);
-  const srcs = [...new Set(e.copies.flatMap(c => c.sources || []))];
+  const srcs = [...new Set(e.copies.flatMap(c => [...(c.sources || []), ...(c.mergedSrc || [])]))];
   const srC = e.copies.some(c => isSR(DB.projects[c.pid])), xr = e.copies.map(c => c.exReason).find(Boolean) || '';
   const aiS = xa?.aiScore ?? x.aiScore, aiV = aiS == null ? '' : aiS >= 70 ? '포함 권장' : aiS < 40 ? '제외 권장' : '애매';
   return `<li class="card ${e.read ? '' : 'unread'} ${e.label === 0 ? 'bad' : ''} ${srC && e.label === 1 ? 'inc' : ''}" data-key="${k}">
@@ -1921,6 +1978,11 @@ document.addEventListener('click', async e => {
       let n = 0;
       for (const P of scopeSubs()) { if (P.lastPrune?.kind !== 'pmOnly') continue; const ks = new Set(P.lastPrune.keys); for (const x of Object.values(DB.papers)) if (x.pid === P.id && x.deleted && ks.has(x.key)) { x.deleted = false; touch(x); n++; } P.lastPrune = null; touch(P); }
       commit(); toast(`${n}편을 되돌렸어요`); break;
+    }
+    case 'dupOpen': openDups(scopeSubs().map(s => s.id)); break;
+    case 'dupMerge': {
+      let n = 0; document.querySelectorAll('[data-dup]:checked').forEach(i => { const d = dupRes?.[+i.dataset.dup]; if (d && mergePair(d.a, d.c)) n++; });
+      $('#modal').hidden = true; dupRes = null; commit(); toast(n ? `${n}쌍을 하나로 합쳤어요` : '합칠 쌍을 골라 주세요'); break;
     }
     case 'srScreen': srScreen(); break;
     case 'critOpen': openCrit(); break;
