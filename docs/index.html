@@ -215,6 +215,7 @@ details summary{cursor:pointer;font-weight:600;font-size:14px}
 .chip.ut.on{background:light-dark(#fde9b4,#5a4512);border-color:var(--warn,#b7791f);color:inherit}
 .tagpick{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding:8px;border:1px dashed var(--line);border-radius:8px}
 .tagpick input{flex:1;min-width:220px;font-size:14px;padding:6px 8px}
+.tagpick kbd{font-size:11px;padding:0 4px;border:1px solid var(--line);border-radius:4px;background:var(--card)}
 .tagedit{display:grid;gap:6px;margin-top:8px}.tagedit div{display:flex;gap:6px;align-items:center}.tagedit input{max-width:260px;font-size:14px;padding:6px 8px}
 @media(max-width:600px){.spec{grid-template-columns:minmax(0,1fr) auto}.spec .sl{grid-column:1/-1}.concept{grid-template-columns:minmax(0,1fr) auto}.concept .cl{grid-column:1/-1;padding:0}.mgl li{flex-wrap:wrap}.top .r button{padding:4px 8px;font-size:13px}.seg button{padding:6px 10px}}
 .memo{margin-top:6px;padding:6px 10px;background:light-dark(#fff8e1,#3a2f12);border-left:3px solid #b45309;border-radius:4px;font-size:14px;line-height:1.6;color:var(--ink);white-space:pre-wrap;word-break:break-word;cursor:pointer}
@@ -1150,6 +1151,29 @@ function entries(list) {
 function tagCounts(list) { const m = new Map(); for (const x of list) for (const t of x.tags || []) m.set(t, (m.get(t) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); }
 const allPapers = () => Object.values(DB.papers).filter(x => !x.deleted && DB.projects[x.pid] && !DB.projects[x.pid].deleted);
 function setTag(cs, t, on) { for (const c of cs) { const has = (c.tags || []).includes(t); if (on && !has) { c.tags = [...(c.tags || []), t]; touch(c); } if (!on && has) { c.tags = c.tags.filter(z => z !== t); touch(c); } } }
+/* 라벨 고르기: 이 큰 프로젝트에서 쓴 라벨을 앞에(최근 쓴 것 먼저), 다른 프로젝트 라벨은 뒤에. 숫자 키로 바로 붙이고 떼기 */
+function tagOrder() {
+  const g = curGroup(), here = g ? tagCounts(subsOf(g.id).flatMap(s => papersOf(s.id))).map(([t]) => t) : [];
+  const recent = (UI.recentTags || []).filter(t => here.includes(t));
+  const mine = [...new Set([...recent, ...here])], other = tagCounts(allPapers()).map(([t]) => t).filter(t => !mine.includes(t));
+  return { mine, other };
+}
+function tagPick(e, k) {
+  const { mine, other } = tagOrder();
+  const chip = (t, i) => `<button class="chip ut ${e.tags.includes(t) ? 'on' : ''}" data-act="tagToggle" data-id="${k}" data-v="${esc(t)}">${i < 9 ? `<kbd>${i + 1}</kbd> ` : ''}${esc(t)}</button>`;
+  return `<div class="tagpick">
+    ${mine.length ? `<div class="small mute" style="width:100%">이 프로젝트에서 쓴 라벨 <span class="kbd-hint">· 숫자 키로 붙이고 떼기 · Esc 닫기</span></div>${mine.map(chip).join('')}` : ''}
+    ${other.length ? `<details style="width:100%"${mine.length ? '' : ' open'}><summary class="small mute">다른 프로젝트 라벨 ${other.length}개</summary><div class="chips" style="margin-top:6px">${other.map(t => chip(t, 99)).join('')}</div></details>` : ''}
+    <div class="bar" style="margin:0;width:100%"><input data-newtag="${k}" placeholder="새 라벨: 글자나 이모지 (예: 🔥, 방법론 참고, 서론)" aria-label="새 라벨" style="flex:1"><button class="small" data-act="tagAdd" data-id="${k}">추가</button></div>
+  </div>`;
+}
+function addNewTag(inp) {
+  if (inp.dataset.done) return; inp.dataset.done = '1';
+  const t = inp.value.trim().slice(0, 30), cs = copiesOf(inp.dataset.newtag); if (!t || !cs.length) return;
+  setTag(cs, t, true); UI.recentTags = [t, ...(UI.recentTags || []).filter(z => z !== t)].slice(0, 20); saveUI(); commit();
+  toast(`"${t}" 라벨을 붙였어요`);
+  setTimeout(() => document.querySelector(`[data-newtag="${CSS.escape(cs[0].key)}"]`)?.focus(), 0);
+}
 function copiesOf(key) { const all = scopePapers(); const b = all.find(x => x.key === key); if (!b) return []; const id = ident(b); return all.filter(x => ident(x) === id); }
 const findP = key => copiesOf(key)[0];
 
@@ -1548,7 +1572,7 @@ function card(e) {
       </div>
       ${srC && UI.exPick === x.key ? `<div class="exr pick"><span class="small"><b>제외 사유</b> <span class="mute">숫자 키로도 골라요 · Enter 사유 없이 · Esc 취소</span></span>${EX_REASONS.map((r, i) => `<button class="chip" data-act="exPick" data-id="${k}" data-v="${esc(r)}"><kbd>${(i + 1) % 10}</kbd> ${esc(r)}</button>`).join('')}<button class="chip" data-act="exPick" data-id="${k}" data-v="">사유 없이 제외</button><button class="chip" data-act="exPick" data-id="${k}" data-v="__cancel">취소</button></div>` : ''}
       ${srC && e.label === 0 && (!xr || UI.exEdit === x.key) ? `<div class="exr"><span class="small mute">제외 사유</span>${EX_REASONS.map(r => `<button class="chip ${xr === r ? "on" : ""}" data-act="exReason" data-id="${k}" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}
-      ${UI.tagOpen === x.key ? `<div class="tagpick">${tagCounts(allPapers()).map(([t]) => `<button class="chip ut ${e.tags.includes(t) ? 'on' : ''}" data-act="tagToggle" data-id="${k}" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<input data-newtag="${k}" placeholder="새 라벨: 글자나 이모지 입력 후 Enter (예: 🔥, 방법론 참고, 서론)" aria-label="새 라벨"></div>` : ''}
+      ${UI.tagOpen === x.key ? tagPick(e, k) : ''}
       ${open ? `<div class="det">
         <div class="abs">${x.abstract ? fmtAbs(x.abstract) : `<span class="mute">초록이 없어요.</span>${x.pmid ? ' <button data-act="fill" data-id="' + k + '">PubMed에서 가져오기</button>' : ''}`}</div>
         ${xa ? aiBox(xa) : ''}
@@ -1943,8 +1967,9 @@ document.addEventListener('click', async e => {
       const at = new Date().toISOString(); cs.forEach(x => { x.note = v; x.noteAt = v ? at : null; x.read = true; touch(x); });
       UI.noteEdit = null; commit(); toast(v ? '메모를 저장했어요' : '메모를 지웠어요'); break;
     }
-    case 'tagOpen': UI.tagOpen = UI.tagOpen === id ? null : id; render(); if (UI.tagOpen) document.querySelector(`[data-newtag="${CSS.escape(id)}"]`)?.focus(); break;
-    case 'tagToggle': { const cs = copiesOf(id), t = el.dataset.v; if (!cs.length) break; setTag(cs, t, !cs.every(c => (c.tags || []).includes(t))); commit(); break; }
+    case 'tagOpen': UI.tagOpen = UI.tagOpen === id ? null : id; UI.curKey = id; render(); if (UI.tagOpen && !tagOrder().mine.length) document.querySelector(`[data-newtag="${CSS.escape(id)}"]`)?.focus(); break;
+    case 'tagToggle': { const cs = copiesOf(id), t = el.dataset.v; if (!cs.length) break; setTag(cs, t, !cs.every(c => (c.tags || []).includes(t))); UI.recentTags = [t, ...(UI.recentTags || []).filter(z => z !== t)].slice(0, 20); saveUI(); commit(); break; }
+    case 'tagAdd': { const inp = document.querySelector(`[data-newtag="${CSS.escape(id)}"]`); if (inp && inp.value.trim()) addNewTag(inp); else inp?.focus(); break; }
     case 'tagF': UI.tagF = UI.tagF === el.dataset.v ? '' : el.dataset.v; UI.shown = 30; render(); break;
     case 'tagEdit': UI.tagEdit = !UI.tagEdit; render(); break;
     case 'tagDel': { const t = el.dataset.v, ps = allPapers().filter(x => (x.tags || []).includes(t)); if (!confirm(`"${t}" 라벨을 ${ps.length}편에서 지울까요? (논문은 그대로 있어요)`)) break; setTag(ps, t, false); if (UI.tagF === t) UI.tagF = ''; commit(); break; }
@@ -2160,6 +2185,11 @@ $('#setBtn').addEventListener('click', openSettings);
 $('#manBtn').addEventListener('click', openManager);
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') $('#modal').hidden = true; });
 document.addEventListener('keydown', e => {
+  if (UI.tagOpen && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && $('#modal').hidden && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const row = document.querySelector('.tagpick');
+    if (row && /^[1-9]$/.test(e.key)) { const b = row.querySelectorAll(':scope > [data-act="tagToggle"]')[+e.key - 1]; if (b) { e.preventDefault(); b.click(); return; } }
+    if (e.key === 'Escape') { UI.tagOpen = null; render(); return; }
+  }
   if (UI.exPick && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && $('#modal').hidden) {
     const row = document.querySelector('.exr.pick'), n = /^[0-9]$/.test(e.key) ? (+e.key || 10) : 0;
     const b = row && (n ? row.querySelectorAll('[data-act="exPick"]')[n - 1] : e.key === 'Enter' ? row.querySelector('[data-v=""]') : e.key === 'Escape' ? row.querySelector('[data-v="__cancel"]') : null);
@@ -2186,9 +2216,11 @@ document.addEventListener('keydown', e => {
     if (i < 0) { toast('j 로 논문을 먼저 고르세요'); return; }
     cards[i].querySelector(sel)?.click(); return;
   }
-  if (e.key === 'Enter' && e.target.dataset?.newtag && !e.isComposing) {
-    e.preventDefault(); const t = e.target.value.trim().slice(0, 30), cs = copiesOf(e.target.dataset.newtag); if (!t || !cs.length) return;
-    setTag(cs, t, true); commit(); setTimeout(() => document.querySelector(`[data-newtag="${CSS.escape(cs[0].key)}"]`)?.focus(), 0); return;
+  if (e.key === 'Enter' && e.target.dataset?.newtag) {
+    e.preventDefault(); const inp = e.target;
+    if (e.isComposing || e.keyCode === 229) inp.addEventListener('compositionend', () => setTimeout(() => addNewTag(inp), 0), { once: true });   // 한글 입력 중 Enter: 글자가 확정된 다음 저장
+    else addNewTag(inp);
+    return;
   }
   if (e.key === 'Enter' && e.target.id === 'findQ') { e.preventDefault(); document.querySelector('[data-act="find"]')?.click(); }
 });
