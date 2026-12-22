@@ -1164,6 +1164,22 @@ function srPanel(base) {
   </div>
   <div class="bar"><div class="chips scroll">${SRF.map(([k, l, fn]) => `<button class="chip ${!UI.tagF && (UI.srF || 'todo') === k ? 'on' : ''}" data-act="srF" data-id="${k}">${l} ${base.filter(fn).length}</button>`).join('')}</div></div>`;
 }
+/* SR: 어디서 온 논문인지 — PubMed 검색식 결과와 다른 DB(개념 단어로 찾음)를 나눠 보기 */
+const DBSRC = ['PubMed', 'OpenAlex', 'Europe PMC', 'Crossref'];
+const srcSet = e => new Set(e.copies.flatMap(c => c.sources || []));
+const fromPm = e => srcSet(e).has('PubMed');
+const otherOnly = e => !fromPm(e) && [...srcSet(e)].some(s => DBSRC.includes(s));
+const SRSRC = [['all', '전체', () => true], ['pm', 'PubMed 검색식 결과', fromPm], ['other', '다른 DB에서만 찾은 것', otherOnly]];
+function srSrcBar(all) {
+  const pm = all.filter(fromPm).length, oth = all.filter(otherOnly), undo = scopeSubs().some(s => s.lastPrune?.kind === 'pmOnly' && s.lastPrune.keys?.length);
+  if (!oth.length && !undo) return '';
+  const by = DBSRC.slice(1).map(d => [d, oth.filter(e => srcSet(e).has(d)).length]).filter(([, n]) => n);
+  const drop = oth.filter(e => !e.copies.some(isKept)).length;
+  return `<div class="panel small srsrc"><b>📥 논문 출처</b> PubMed 검색식 결과 <b>${pm}</b>편 · 다른 DB에서만 찾은 논문 <b>${oth.length}</b>편${by.length ? ` (${by.map(([d, n]) => `${d} ${n}`).join(' · ')})` : ''}
+    <div class="mute" style="margin-top:4px">OpenAlex·Europe PMC는 PubMed 검색식을 그대로 쓰지 못하고 검색 개념 단어로 찾아서, 결과가 더 많고 덜 정확해요. PubMed와 개수를 맞추려면 PubMed 결과만 남기세요.</div>
+    <div class="bar" style="margin:6px 0 0"><div class="chips">${SRSRC.map(([k, l, f]) => `<button class="chip ${(UI.srSrc || 'all') === k ? 'on' : ''}" data-act="srSrc" data-id="${k}">${l} ${all.filter(f).length}</button>`).join('')}</div><span class="grow"></span>
+    ${drop ? `<button class="small" data-act="srPmOnly">PubMed 결과만 남기기 (${drop}편 정리)</button>` : ''}${undo ? `<button class="small" data-act="srPmUndo">↩ 정리 되돌리기</button>` : ''}</div></div>`;
+}
 /* ============ SR: AI 1차 선별 (10편씩 묶어서) → 사유별로 사람이 확인·확정 ============ */
 const SCREEN_SCHEMA = { type: 'OBJECT', properties: { results: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
   n: { type: 'INTEGER', description: 'paper number in the list' },
@@ -1349,7 +1365,9 @@ function papersView() {
   if (UI.tagF && !tagsHere.some(([t]) => t === UI.tagF)) UI.tagF = '';
   const sr = subs.length > 0 && subs.every(isSR);
   const sf = srFilt(UI.srF);
-  let list = UI.tagF ? base.filter(e => e.tags.includes(UI.tagF)) : sr ? base.filter(sf[2]) : base.filter(e => f[2](e, mode));
+  const ssf = (SRSRC.find(z => z[0] === UI.srSrc) || SRSRC[0])[2];
+  const sb = sr ? base.filter(ssf) : base;
+  let list = UI.tagF ? base.filter(e => e.tags.includes(UI.tagF)) : sr ? sb.filter(sf[2]) : base.filter(e => f[2](e, mode));
   if (q) list = list.filter(e => e.copies.some(x => (x.title + ' ' + (x.abstract || '') + ' ' + (x.note || '') + ' ' + (x.journal || '')).toLowerCase().includes(q)));
   const by = { score: (a, b) => b.sc.fin - a.sc.fin, new: (a, b) => String(b.x.date || b.x.year).localeCompare(String(a.x.date || a.x.year)), cites: (a, b) => (b.cites ?? -1) - (a.cites ?? -1), found: (a, b) => String(b.x.foundAt).localeCompare(String(a.x.foundAt)) };
   list.sort(by[UI.sort] || by.score);
@@ -1371,7 +1389,7 @@ function papersView() {
   </div>
   ${UI.addOpen ? findBox('papers') : ''}
   ${noQuery.length ? `<div class="panel small">검색 개념이 아직 없어요: ${noQuery.map(s => `<button class="small" data-act="gotoSetup" data-id="${esc(s.id)}">${esc(s.name)} → 검색 설정</button>`).join(' ')}</div>` : ''}
-  ${sr ? srPanel(base) + srSuggest(base) : `<div class="strict">
+  ${sr ? srSrcBar(base) + srPanel(sb) + srSuggest(sb) : `<div class="strict">
     <div class="seg" role="group" aria-label="추천 범위">${STRICT.map(([k, l], i) => `<button class="${mode === k ? 'on' : ''}" data-act="strict" data-id="${k}" aria-pressed="${mode === k}">${l}<small>${counts[i]}편</small></button>`).join('')}</div>
     <div class="small mute">${STRICT.find(s => s[0] === mode)[2]}. ⭐·관련으로 고른 논문은 항상 보여요.</div>
   </div>
@@ -1643,6 +1661,7 @@ function setupView(p) {
       <div class="cf"><input data-cterm="${i}" value="${esc(c.terms)}" placeholder="${i === 0 ? '예: depression, depressive symptoms, anxiety' : '예: smoking, smoking cessation, tobacco'}" aria-label="개념 ${i + 1} 검색어"><input data-cmesh="${i}" class="mesh" value="${esc(c.mesh)}" placeholder="MeSH 용어 (선택) 예: Depression, Anxiety" aria-label="개념 ${i + 1} MeSH"></div>
       <button class="ghost" data-act="delConcept" data-id="${i}" aria-label="개념 ${i + 1} 삭제" ${d.concepts.length < 2 ? 'disabled' : ''}>×</button></div>`).join('')}
     <div class="bar"><button data-act="addConcept">+ 개념 추가</button><span class="grow"></span><span class="small"><b>검색할 곳</b></span>${[['pubmed', 'PubMed'], ['openalex', 'OpenAlex'], ['europepmc', 'Europe PMC']].map(([k, l]) => `<label class="src"><input type="checkbox" data-act="src" data-id="${k}" ${(p.sources || {})[k] ? 'checked' : ''}>${l}</label>`).join('')}</div>
+    ${(d.f.purpose ?? p.purpose) === "sr" && ((p.sources || {}).openalex || (p.sources || {}).europepmc) ? `<div class="warn small">SR 모드에서 OpenAlex·Europe PMC를 켜면 PubMed 검색식이 아니라 개념 단어로 따로 찾아서 논문이 훨씬 많아지고 PubMed 결과와 개수가 달라져요. PubMed 검색 결과와 똑같이 맞추려면 PubMed만 켜 두세요.</div>` : ""}
     <div class="bar yr"><span class="small"><b>출판 연도</b></span><input id="f_yearFrom" type="number" min="1900" max="2100" inputmode="numeric" placeholder="처음부터" value="${fv('yearFrom', p.yearFrom)}" aria-label="출판 연도 시작"><span class="small">년 ~</span><input id="f_yearTo" type="number" min="1900" max="2100" inputmode="numeric" placeholder="지금까지" value="${fv('yearTo', p.yearTo)}" aria-label="출판 연도 끝"><span class="small">년</span><span class="small mute">비워 두면 연도 상관없이 모두 수집</span></div>
     ${d.manual ? `<div class="warn">고급 설정에서 직접 쓴 검색식을 쓰고 있어서 개념 칸은 쓰이지 않아요. <button class="small" data-act="useConcepts">개념으로 다시 만들기</button></div>` : ''}
     <div class="preview"><div class="small mute">이렇게 검색해요 (PubMed)</div><code id="qPreview">${esc(d.q || '개념을 입력하면 여기에 검색식이 만들어져요')}</code><div id="cnt" class="small"></div><div id="koWarn" class="warn">${ko ? KO_WARN : ''}</div></div>
@@ -1789,7 +1808,7 @@ document.addEventListener('click', async e => {
     case 'saveGroup': { if (!g) break; g.name = ($('#g_name')?.value || '').trim() || '이름 없음'; g.description = ($('#g_desc')?.value || '').trim(); touch(g); commit(); toast('저장했어요'); break; }
     case 'collect': if (p) collect([p]); break;
     case 'collectAll': { const L = subsOf(UI.gid).filter(s => s.query || s.textQuery); if (!L.length) { toast('검색 개념이 있는 세부 프로젝트가 없어요'); break; } collect(L); break; }
-    case 'src': if (p) { p.sources = { ...(p.sources || {}), [id]: el.checked }; touch(p); commit({ quiet: true }); } break;
+    case 'src': if (p) { p.sources = { ...(p.sources || {}), [id]: el.checked }; touch(p); commit(); } break;
     case 'noteEdit': { UI.noteEdit = id; render(); const ta = document.querySelector(`textarea[data-note="${CSS.escape(id)}"]`); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } break; }
     case 'noteCancel': UI.noteEdit = null; render(); break;
     case 'noteSave': case 'noteDel': {
@@ -1820,6 +1839,20 @@ document.addEventListener('click', async e => {
       el.disabled = true; el.textContent = 'AI 분석 중…';
       try { await aiOne(cs); UI.open = id; commit(); } catch (err) { toast(err.message, 6000); render(); }
       break;
+    }
+    case 'srSrc': UI.srSrc = id; UI.shown = 30; skipSet.clear(); saveUI(); render(); break;
+    case 'srPmOnly': {
+      const es = entries(scopePapers()).filter(e => otherOnly(e) && !e.copies.some(isKept));
+      const kept = entries(scopePapers()).filter(e => otherOnly(e) && e.copies.some(isKept)).length;
+      if (!es.length || !confirm(`PubMed 검색식에 걸리지 않고 다른 DB(OpenAlex·Europe PMC 등)에서만 찾은 논문 ${es.length}편을 정리할까요?\n${kept ? `포함·제외·⭐·메모·라벨을 단 ${kept}편은 그대로 둬요.\n` : ''}이 화면에서 바로 되돌릴 수 있어요.`)) break;
+      const by = new Map(); es.forEach(e => e.copies.forEach(c => { c.deleted = true; touch(c); if (!by.has(c.pid)) by.set(c.pid, []); by.get(c.pid).push(c.key); }));
+      for (const [pid, keys] of by) { const P = DB.projects[pid]; P.lastPrune = { at: new Date().toISOString(), keys, kind: 'pmOnly' }; touch(P); }
+      UI.srSrc = 'all'; commit(); toast(`${es.length}편을 정리했어요. "정리 되돌리기"로 되돌릴 수 있어요`, 6000); break;
+    }
+    case 'srPmUndo': {
+      let n = 0;
+      for (const P of scopeSubs()) { if (P.lastPrune?.kind !== 'pmOnly') continue; const ks = new Set(P.lastPrune.keys); for (const x of Object.values(DB.papers)) if (x.pid === P.id && x.deleted && ks.has(x.key)) { x.deleted = false; touch(x); n++; } P.lastPrune = null; touch(P); }
+      commit(); toast(`${n}편을 되돌렸어요`); break;
     }
     case 'srScreen': srScreen(); break;
     case 'srConfirm': {
