@@ -96,6 +96,9 @@ ol.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .dlg h2{margin-top:0}
 .dlg h3{font-size:16px;margin:18px 0 8px;border-top:1px solid var(--line);padding-top:14px}
 .dlg.wide{max-width:860px}
+.prl li{padding:6px 0;border-bottom:1px solid var(--line)}
+.dlg .bar.stick{position:sticky;bottom:-20px;background:var(--bg);padding:12px 0 8px;margin:8px 0 -8px;border-top:1px solid var(--line)}
+.bar.yr input{width:110px}
 .pv{background:#fff;color:#111;border:1px solid var(--line);border-radius:8px;padding:18px 22px;max-height:62vh;overflow:auto;font:15px/1.7 'Times New Roman','Batang',serif}
 .pv p{margin:0 0 10px}.pv.num p{display:grid;grid-template-columns:2.2em 1fr}.pv.hang p{padding-left:2em;text-indent:-2em}
 pre.pv{font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap}
@@ -447,16 +450,23 @@ async function collect(list) {
   try { for (const p of list) reps.push((list.length > 1 ? p.name + ': ' : '') + await collectOne(p, list.length > 1 ? p.name + ' — ' : '')); toast('새 논문 — ' + reps.join(' / '), 8000); }
   finally { busy = false; prog(''); commit(); }
 }
+/* 출판 연도 범위 (비우면 상관없음) */
+const yrs = p => { const f = +p.yearFrom || 0, t = +p.yearTo || 0; return { f, t, on: !!(f || t) }; };
+const yrPm = p => { const y = yrs(p); return y.on ? ` AND ("${y.f || 1800}"[dp] : "${y.t || 3000}"[dp])` : ''; };
+const yrEp = p => { const y = yrs(p); return y.on ? ` AND PUB_YEAR:[${y.f || 1800} TO ${y.t || 3000}]` : ''; };
+const inYrs = (p, x) => { const y = yrs(p), v = +String(x.year || x.date || '').slice(0, 4); return !y.on || !v || ((!y.f || v >= y.f) && (!y.t || v <= y.t)); };
 async function collectOne(p, pre = '') {
   progPre = pre;
   const first = !p.lastRun, max = +p.firstMax || 200;
   const ix = buildIndex(p.id), rep = [];
   const src = p.sources || { pubmed: true };
+  const Y = yrs(p), late = (a, b) => [a, b].filter(Boolean).sort().pop() || null;
+  const oaFrom = d => late(d, Y.f ? Y.f + '-01-01' : null), oaTo = Y.t ? `to_publication_date:${Y.t}-12-31` : '';
   try {
     if (src.pubmed && p.query) {
       try {
         prog('PubMed 검색 중…');
-        const r = await pmSearch(p.query, first ? null : daysAgo(p.lastRun, 7), first ? max : 1000);
+        const r = await pmSearch(yrPm(p) ? `(${p.query})${yrPm(p)}` : p.query, first ? null : daysAgo(p.lastRun, 7), first ? max : 1000);
         const fresh = r.ids.filter(id => !ix.pm.has(id));
         const got = await pmFetch(fresh, (i, n) => prog(`PubMed 논문 정보 받는 중… ${i}/${n}`));
         let n = 0; for (const x of got) if (addFound(p.id, x, ix)) n++;
@@ -467,16 +477,16 @@ async function collectOne(p, pre = '') {
     if (src.openalex && tq) {
       try {
         prog('OpenAlex 검색 중…');
-        const got = await oaSearch(tq, first ? null : daysAgo(p.lastRun, 30), first ? Math.min(max, 200) : 100);
-        let n = 0; for (const x of got) if (addFound(p.id, x, ix)) n++;
+        const got = await oaSearch(tq, oaFrom(first ? null : daysAgo(p.lastRun, 30)), first ? Math.min(max, 200) : 100, oaTo);
+        let n = 0; for (const x of got) if (inYrs(p, x) && addFound(p.id, x, ix)) n++;
         rep.push(`OpenAlex ${n}편`);
       } catch (e) { rep.push('OpenAlex 실패(' + e.message + ')'); }
     }
     if (src.europepmc && tq) {
       try {
         prog('Europe PMC 검색 중…');
-        const got = await epSearch(tq, first ? null : daysAgo(p.lastRun, 30), first ? max : 100);
-        let n = 0; for (const x of got) if (addFound(p.id, x, ix)) n++;
+        const got = await epSearch(yrEp(p) ? `(${tq})${yrEp(p)}` : tq, first ? null : daysAgo(p.lastRun, 30), first ? max : 100);
+        let n = 0; for (const x of got) if (inYrs(p, x) && addFound(p.id, x, ix)) n++;
         rep.push(`Europe PMC ${n}편`);
       } catch (e) { rep.push('Europe PMC 실패(' + e.message + ')'); }
     }
@@ -484,6 +494,56 @@ async function collectOne(p, pre = '') {
     else { p.lastRun = today(); touch(p); }
   } finally { prog(''); progPre = ''; }
   return rep.join(' · ');
+}
+
+/* 지금 검색식·출판 연도에 맞지 않는 논문 찾기 — ⭐·관련/무관·메모·라벨·직접 추가한 논문은 지키고 건드리지 않음 */
+const isKept = x => x.starred || x.label != null || !!x.note || (x.tags || []).length > 0 || (x.sources || []).some(s => s === '직접 추가' || s === '직접 입력');
+async function pruneCheck(p) {
+  const all = papersOf(p.id), keep = all.filter(isKept), cand = all.filter(x => !isKept(x));
+  const bad = [], why = new Map(), unknown = [];
+  for (const x of cand) if (!inYrs(p, x)) { bad.push(x); why.set(x.key, '출판 연도 범위 밖'); }
+  const rest = cand.filter(x => !why.has(x.key));
+  // PMID 있는 논문: PubMed에 "지금 검색식 AND 이 논문들" 로 물어서 실제로 걸리는지 확인
+  if (p.query) {
+    const pm = rest.filter(x => x.pmid), hit = new Set();
+    for (let i = 0; i < pm.length; i += 80) {
+      prog(`PubMed에서 지금 검색식에 맞는지 확인 중… ${i}/${pm.length}`);
+      const ids = pm.slice(i, i + 80).map(x => x.pmid);
+      const r = await pmSearch(`(${p.query})${yrPm(p)} AND (${ids.map(id => id + '[uid]').join(' OR ')})`, null, 100, 'relevance');
+      r.ids.forEach(id => hit.add(id));
+      if (!CFG.ncbiKey) await sleep(350);
+    }
+    for (const x of pm) if (!hit.has(x.pmid)) { bad.push(x); why.set(x.key, 'PubMed 검색식에 안 걸림'); }
+  }
+  // PMID 없는 논문(OpenAlex·Europe PMC): 검색 개념이 제목·초록에 모두 있는지 글자로 확인
+  const groups = queryGroups(p.query || p.textQuery || '');
+  for (const x of rest.filter(x => !x.pmid || !p.query)) {
+    if (!groups.length) continue;
+    if (!x.abstract && !x.title) { unknown.push(x); continue; }
+    const txt = (x.title || '') + ' ' + (x.abstract || '');
+    if (!groups.every(g => g.some(r => r.test(txt)))) { if (x.abstract) { bad.push(x); why.set(x.key, '검색 개념이 제목·초록에 없음'); } else unknown.push(x); }
+  }
+  prog('');
+  return { bad, why, keep: keep.length, unknown: unknown.length, total: all.length };
+}
+let pruneRes = null;
+function openPrune(p, r) {
+  pruneRes = { pid: p.id, ...r };
+  const m = $('#modal');
+  m.innerHTML = `<div class="dlg wide" role="dialog" aria-label="맞지 않는 논문 정리"><h2>지금 검색식에 맞지 않는 논문</h2>
+    <p class="small">${esc(p.name)} · 전체 ${r.total}편 중 <b>${r.bad.length}편</b>이 지금 검색식${yrs(p).on ? '·출판 연도' : ''}에 맞지 않아요.
+    <br><span class="mute">⭐·관련/무관·메모·라벨이 있거나 직접 추가한 ${r.keep}편은 검사하지 않고 그대로 둬요.${r.unknown ? ` 초록이 없어 판단할 수 없는 ${r.unknown}편도 남겨요.` : ''} 정리한 논문은 검색 설정에서 되돌릴 수 있어요.</span></p>
+    ${r.bad.length ? `<div class="bar" style="margin:0 0 6px"><label class="src"><input type="checkbox" id="pruneAll" checked>모두 선택</label></div>
+    <ol class="list prl">${r.bad.map(x => `<li><label class="src" style="align-items:flex-start"><input type="checkbox" data-prune="${esc(x.key)}" checked><span><b>${esc(x.title)}</b><br><span class="small mute">${esc([x.journalAbbr || x.journal, x.year].filter(Boolean).join(' · '))} · ${esc(r.why.get(x.key) || '')}</span></span></label></li>`).join('')}</ol>` : '<div class="mute">정리할 논문이 없어요. 모두 지금 검색식에 맞아요.</div>'}
+    <div class="bar stick"><span class="grow"></span><button data-act="closeModal">닫기</button>${r.bad.length ? `<button class="pri" data-act="pruneGo">선택한 논문 정리</button>` : ''}</div></div>`;
+  m.hidden = false;
+}
+async function runPrune(p) {
+  if (!p.query && !p.textQuery && !yrs(p).on) { toast('검색식이 없어서 정리할 수 없어요'); return; }
+  busy = true;
+  try { openPrune(p, await pruneCheck(p)); }
+  catch (e) { toast('확인하지 못했어요: ' + e.message, 5000); }
+  finally { busy = false; prog(''); }
 }
 
 /* 특정 논문 찾기 (제목·DOI·PMID) */
@@ -1246,13 +1306,15 @@ const cntCache = new Map(); let cntT;
 function showCnt(n) { const el = $('#cnt'); if (!el) return; el.innerHTML = `PubMed 결과 <b>${n.toLocaleString()}건</b>` + (n > 50000 ? ' <span class="warn">⚠ 너무 많아요. 개념을 하나 더 넣거나 범위를 좁게 해 보세요</span>' : n === 0 ? ' <span class="warn">⚠ 결과가 없어요. 단어를 바꾸거나 개념을 줄여 보세요</span>' : n < 20 ? ' <span class="mute">결과가 적어요. 단어를 더 넣어도 돼요</span>' : ''); }
 function previewCount() {
   const el = $('#cnt'); if (!el || !draft) return;
-  const q = (draft.q || '').trim();
+  const p0 = curProj(), q0 = (draft.q || '').trim();
+  const yc = p0 ? yrPm({ yearFrom: draft.f.yearFrom ?? p0.yearFrom, yearTo: draft.f.yearTo ?? p0.yearTo }) : '';
+  const q = q0 && yc ? `(${q0})${yc}` : q0;
   clearTimeout(cntT);
   if (!q) { el.textContent = ''; return; }
   if (cntCache.has(q)) return showCnt(cntCache.get(q));
   el.textContent = 'PubMed 결과 수 확인 중…';
   cntT = setTimeout(async () => {
-    try { const r = await pmSearch(q, null, 0); cntCache.set(q, r.count); if (draft && (draft.q || '').trim() === q) showCnt(r.count); }
+    try { const r = await pmSearch(q, null, 0); cntCache.set(q, r.count); if (draft && (draft.q || '').trim() === q0) showCnt(r.count); }
     catch (e) { const el2 = $('#cnt'); if (el2) el2.textContent = '결과 수를 확인하지 못했어요: ' + e.message; }
   }, 700);
 }
@@ -1278,6 +1340,7 @@ function setupView(p) {
       <div class="cf"><input data-cterm="${i}" value="${esc(c.terms)}" placeholder="${i === 0 ? '예: depression, depressive symptoms, anxiety' : '예: smoking, smoking cessation, tobacco'}" aria-label="개념 ${i + 1} 검색어"><input data-cmesh="${i}" class="mesh" value="${esc(c.mesh)}" placeholder="MeSH 용어 (선택) 예: Depression, Anxiety" aria-label="개념 ${i + 1} MeSH"></div>
       <button class="ghost" data-act="delConcept" data-id="${i}" aria-label="개념 ${i + 1} 삭제" ${d.concepts.length < 2 ? 'disabled' : ''}>×</button></div>`).join('')}
     <div class="bar"><button data-act="addConcept">+ 개념 추가</button><span class="grow"></span><span class="small"><b>검색할 곳</b></span>${[['pubmed', 'PubMed'], ['openalex', 'OpenAlex'], ['europepmc', 'Europe PMC']].map(([k, l]) => `<label class="src"><input type="checkbox" data-act="src" data-id="${k}" ${(p.sources || {})[k] ? 'checked' : ''}>${l}</label>`).join('')}</div>
+    <div class="bar yr"><span class="small"><b>출판 연도</b></span><input id="f_yearFrom" type="number" min="1900" max="2100" inputmode="numeric" placeholder="처음부터" value="${fv('yearFrom', p.yearFrom)}" aria-label="출판 연도 시작"><span class="small">년 ~</span><input id="f_yearTo" type="number" min="1900" max="2100" inputmode="numeric" placeholder="지금까지" value="${fv('yearTo', p.yearTo)}" aria-label="출판 연도 끝"><span class="small">년</span><span class="small mute">비워 두면 연도 상관없이 모두 수집</span></div>
     ${d.manual ? `<div class="warn">고급 설정에서 직접 쓴 검색식을 쓰고 있어서 개념 칸은 쓰이지 않아요. <button class="small" data-act="useConcepts">개념으로 다시 만들기</button></div>` : ''}
     <div class="preview"><div class="small mute">이렇게 검색해요 (PubMed)</div><code id="qPreview">${esc(d.q || '개념을 입력하면 여기에 검색식이 만들어져요')}</code><div id="cnt" class="small"></div><div id="koWarn" class="warn">${ko ? KO_WARN : ''}</div></div>
   </div>
@@ -1298,6 +1361,8 @@ function setupView(p) {
       </div></div></details>
     <div class="bar"><button class="pri" data-act="saveSetup">저장</button><button data-act="saveCollect" ${busy ? 'disabled' : ''}>저장하고 바로 수집</button></div>
     <label class="src" style="margin-top:4px"><input type="checkbox" id="refetch" ${p.refetchOff ? '' : 'checked'}>검색식을 바꿨다면 예전 논문도 새 검색식으로 다시 찾기 (최대 ${+p.firstMax || 200}편 · 이미 있는 논문과 ⭐·판단·메모·라벨은 그대로)</label>
+    <label class="src" style="margin-top:2px"><input type="checkbox" id="prunechk" ${p.pruneOff ? '' : 'checked'}>검색식이나 출판 연도를 바꿨다면 지금 검색식에 맞지 않는 기존 논문도 정리하기 (지우기 전에 목록을 보여 줘요 · ⭐·판단·메모·라벨 있는 논문은 안 건드려요)</label>
+    <div class="bar" style="margin-top:10px"><button class="small" data-act="pruneNow" ${busy ? 'disabled' : ''}>🧹 지금 검색식에 맞지 않는 논문 찾기</button>${p.lastPrune?.keys?.length ? `<button class="small" data-act="pruneUndo">↩ ${esc(String(p.lastPrune.at || '').slice(0, 10))}에 정리한 ${p.lastPrune.keys.length}편 되돌리기</button>` : ''}</div>
   </div>
   <h2>변경 기록</h2>
   <div class="panel">${(p.history || []).length ? [...p.history].reverse().map((h, i) => `<div class="hist"><b>${esc((h.at || '').slice(0, 16).replace('T', ' '))}</b> ${esc(h.note || '')} <button class="ghost small" data-act="restore" data-id="${p.history.length - 1 - i}">이 검색식으로 되돌리기</button><code>${esc(h.query || '')}</code></div>`).join('') : '<span class="mute">아직 기록이 없어요.</span>'}</div>
@@ -1312,14 +1377,17 @@ function saveSetup(p) {
   if (JSON.stringify(f.spec) !== JSON.stringify(Object.fromEntries(SPEC_ITEMS.map(([k]) => [k, { text: p.spec?.[k]?.text || '', mode: p.spec?.[k]?.mode || '' }])))) (p.history = p.history || []).push({ at: new Date().toISOString(), query: p.query || '', note: '항목별 조건 변경' });
   const changed = ['description', 'criteria', 'query', 'textQuery'].some(k => (p[k] || '') !== f[k]);
   if (changed) (p.history = p.history || []).push({ at: new Date().toISOString(), keywords: f.keywords, description: f.description, criteria: f.criteria, query: f.query, textQuery: f.textQuery, note: f.query !== (p.query || '') ? '검색식 변경' : '설명·기준 변경' });
-  const rf = $('#refetch'), qChanged = f.query !== (p.query || '') || f.textQuery !== (p.textQuery || '');
+  f.yearFrom = String(g('yearFrom') || '').trim(); f.yearTo = String(g('yearTo') || '').trim();
+  const pc = $('#prunechk'); if (pc) f.pruneOff = !pc.checked;
+  const pChanged = f.query !== (p.query || '') || f.textQuery !== (p.textQuery || '') || f.yearFrom !== (p.yearFrom || '') || f.yearTo !== (p.yearTo || '');
+  const rf = $('#refetch'), qChanged = pChanged;
   if (rf) f.refetchOff = !rf.checked;
   const refetch = !!(qChanged && p.lastRun && (!rf || rf.checked));
   if (refetch) f.lastRun = null;   // 다음 수집을 '처음 수집'처럼: 새 검색식으로 예전 논문까지 (이미 있는 논문은 건너뜀)
   if (f.gid !== p.gid) { f.order = subsOf(f.gid).length; UI.gid = f.gid; }
   Object.assign(p, f); touch(p);
   draft = null; aiSug = null;
-  return { refetch };
+  return { refetch, prune: !!(pChanged && pc?.checked) };
 }
 
 /* ============ 프로젝트 관리 창 ============ */
@@ -1519,10 +1587,23 @@ document.addEventListener('click', async e => {
     }
     case 'addOpen': UI.addOpen = !UI.addOpen; render(); if (UI.addOpen) $('#findQ')?.focus(); break;
     case 'fillRefs': { const n = await fillMeta(refEntries().flatMap(e => e.copies)); toast(n + '편 채웠어요'); break; }
+    case 'pruneNow': if (p) runPrune(p); break;
+    case 'pruneGo': {
+      const P = DB.projects[pruneRes?.pid]; if (!P) break;
+      const keys = new Set([...document.querySelectorAll('[data-prune]:checked')].map(i => i.dataset.prune)); if (!keys.size) { toast('정리할 논문을 골라 주세요'); break; }
+      const done = []; for (const x of papersOf(P.id)) if (keys.has(x.key)) { x.deleted = true; touch(x); done.push(x.key); }
+      P.lastPrune = { at: new Date().toISOString(), keys: done }; touch(P);
+      $('#modal').hidden = true; pruneRes = null; commit(); toast(`${done.length}편을 정리했어요. 검색 설정에서 되돌릴 수 있어요`, 5000); break;
+    }
+    case 'pruneUndo': {
+      if (!p?.lastPrune) break; const ks = new Set(p.lastPrune.keys); let n = 0;
+      for (const x of Object.values(DB.papers)) if (x.pid === p.id && x.deleted && ks.has(x.key)) { x.deleted = false; touch(x); n++; }
+      p.lastPrune = null; touch(p); commit(); toast(`${n}편을 되돌렸어요`); break;
+    }
     case 'saveSetup': case 'saveCollect': {
       if (!p) break;
       const r = saveSetup(p); commit(); toast(r.refetch ? (act === 'saveCollect' ? '저장했어요 · 새 검색식으로 예전 논문까지 찾아요' : '저장했어요 · 다음 수집 때 새 검색식으로 예전 논문까지 찾아요') : '저장했어요', 4500);
-      if (act === 'saveCollect' && (p.query || p.textQuery)) { UI.tab = 'papers'; render(); collect([p]); }
+      (async () => { if (act === 'saveCollect' && (p.query || p.textQuery)) { UI.tab = 'papers'; render(); await collect([p]); } if (r.prune) runPrune(p); })();
       break;
     }
     case 'aiQuery': {
@@ -1621,6 +1702,8 @@ document.addEventListener('change', e => {
   if (t.id === 'range') { UI.range = t.value; UI.shown = 30; render(); }
   if (t.id === 'refStyle') { UI.refStyle = t.value; render(); }
   if (t.id === 'refNum') { UI.refNum = t.checked; render(); }
+  if (t.id === 'pruneAll') document.querySelectorAll('[data-prune]').forEach(c => { c.checked = t.checked; });
+  if (t.id === 'f_yearFrom' || t.id === 'f_yearTo') { if (draft) draft.f[t.id.slice(2)] = t.value; previewCount(); }
   if (t.id === 'pvStyle') { UI.refStyle = t.value; render(); openRefPreview(); }
   if (t.id === 'pvNum') { UI.refNum = t.checked; render(); openRefPreview(); }
   if (t.id === 'findTarget') UI.findTarget = t.value;
