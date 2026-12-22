@@ -349,7 +349,7 @@ async function ghPush(sha) {
   return (await r.json()).content.sha;
 }
 let syncing = false, syncAgain = false, syncT;
-function scheduleSync(ms = 3000) { if (!ghOn()) return; clearTimeout(syncT); syncT = setTimeout(sync, ms); }
+function scheduleSync(ms = 3000) { if (!ghOn()) return; if (Object.keys(DB.papers || {}).length > 2000) ms = Math.max(ms, 15000); clearTimeout(syncT); syncT = setTimeout(sync, ms); }   // 논문이 많으면 data.json이 커서, 연달아 누를 때마다 올리지 않고 잠시 모았다가 한 번에
 function setSync(cls, txt) { const b = $('#syncBtn'); b.className = 'sync ' + cls; b.textContent = txt; }
 async function sync() {
   if (!ghOn()) { setSync('', '동기화 꺼짐'); return; }
@@ -751,11 +751,14 @@ function kwScore(p, groups) {
   return Math.round(100 * s / groups.length);
 }
 const scoreCache = new Map();
+let renderSeq = 0;   // 한 번 그리는 동안은 데이터가 안 바뀌니까 점수를 다시 계산·확인하지 않음 (논문 수천 편일 때 느려지는 것 방지)
 function scores(proj) {
+  const qk = renderSeq + "|" + editSeq, c0 = scoreCache.get(proj.id);
+  if (c0 && c0.qk === qk && c0.db === DB) return c0;
   const ps = papersOf(proj.id);
   const sig = ps.length + '|' + (proj.query || '') + '|' + (proj.textQuery || '') + '|' + ps.filter(p => p.label !== null || p.starred).map(p => p.key + p.label + p.starred).join(',') + '|' + ps.filter(p => p.abstract).length;
   const c = scoreCache.get(proj.id);
-  if (c && c.sig === sig) return c;
+  if (c && c.sig === sig) { c.qk = qk; c.db = DB; return c; }
   const groups = queryGroups(proj.query || proj.textQuery || '');
   const kw = new Map(ps.map(p => [p.key, kwScore(p, groups)]));
   const ml = new Map();
@@ -1071,7 +1074,7 @@ const scopePapers = () => scopeSubs().flatMap(s => papersOf(s.id));
 const subName = pid => DB.projects[pid]?.name || '';
 /* 같은 논문(PMID·DOI·제목)이 여러 세부 프로젝트에 있으면 하나로 묶는다 */
 function entries(list) {
-  const m = new Map();
+  const m = new Map(), SC = new Map(), scOf = pr => { let s = SC.get(pr.id); if (!s) SC.set(pr.id, s = scores(pr)); return s; };
   for (const x of list) { const id = ident(x); let e = m.get(id); if (!e) m.set(id, e = { id, copies: [] }); e.copies.push(x); }
   const out = [...m.values()];
   for (const e of out) {
@@ -1083,7 +1086,7 @@ function entries(list) {
     e.tags = [...new Set(c.flatMap(z => z.tags || []))];
     const cs = c.map(z => z.cites).filter(v => v != null); e.cites = cs.length ? Math.max(...cs) : null; e.retr = c.some(isRetr);
     let best = null;
-    for (const z of c) { const pr = DB.projects[z.pid]; if (!pr) continue; const S = scores(pr); const v = { fin: S.fin.get(z.key) ?? 0, kw: S.kw.get(z.key), ml: S.ml.get(z.key) }; if (!best || v.fin > best.fin) best = v; }
+    for (const z of c) { const pr = DB.projects[z.pid]; if (!pr) continue; const S = scOf(pr); const v = { fin: S.fin.get(z.key) ?? 0, kw: S.kw.get(z.key), ml: S.ml.get(z.key) }; if (!best || v.fin > best.fin) best = v; }
     e.sc = best || { fin: 0 };
   }
   return out;
@@ -1096,6 +1099,7 @@ function copiesOf(key) { const all = scopePapers(); const b = all.find(x => x.ke
 const findP = key => copiesOf(key)[0];
 
 function render() {
+  renderSeq++;
   if (SN.on) return renderSnow();
   if (ensureGroups()) commit({ quiet: true });
   const gs = groups();
@@ -2171,7 +2175,7 @@ $('#fileIn').addEventListener('change', async e => {
     else toast('알 수 없는 파일 형식이에요');
   } catch (err) { toast('가져오기 실패: ' + err.message, 6000); }
 });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ghOn()) sync(); });
+document.addEventListener('visibilitychange', () => { if (!ghOn()) return; if (document.visibilityState === 'visible' || META.dirty) sync(); });   // 다른 탭·앱으로 넘어갈 때 안 올린 변경이 있으면 바로 올림
 
 /* ============ 인용 횟수 · 철회 여부 (OpenAlex, 무료) ============ */
 const isRetr = x => !!x.retracted || (x.pubTypes || []).some(t => /Retracted Publication/i.test(t));
