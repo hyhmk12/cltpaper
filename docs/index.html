@@ -184,6 +184,7 @@ pre.pv{font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;max-width:100%;justify-self:start}
 .seg button{border:0;border-radius:0;border-right:1px solid var(--line);display:grid;padding:6px 16px;background:var(--card);font-weight:600}
 .seg button:last-child{border-right:0}
+.qdirect{font-family:ui-monospace,Consolas,monospace;font-size:13.5px;line-height:1.5}
 .seg button small{font-size:12px;color:var(--mute);font-weight:400}
 .seg button.on{background:var(--brand);color:light-dark(#fff,#0d1324)}
 .seg button.on small{color:inherit;opacity:.85}
@@ -1604,7 +1605,7 @@ let aiSug = null, draft = null;
 function getDraft(p) {
   if (draft && draft.pid === p.id) return draft;
   const cs = p.concepts || parseConcepts(p.query);
-  draft = { pid: p.id, f: {}, q: p.query || '', tq: p.textQuery || '', manual: !!p.query && !cs, textManual: !!(p.textQuery && cs && p.textQuery !== buildText(cs)),
+  draft = { pid: p.id, f: {}, q: p.query || '', tq: p.textQuery || '', manual: !!p.qDirect || (!!p.query && !cs), direct: p.qDirect ? true : undefined, textManual: !!(p.textQuery && cs && p.textQuery !== buildText(cs)),
     concepts: (cs && cs.length ? cs : [{ terms: [], mesh: [] }, { terms: [], mesh: [] }]).map(c => ({ name: c.name || '', terms: (c.terms || []).join(', '), mesh: (c.mesh || []).join(', ') })) };
   return draft;
 }
@@ -1641,6 +1642,7 @@ function setupView(p) {
   const d = getDraft(p), fv = (k, v) => esc(d.f[k] ?? v ?? '');
   const ko = d.concepts.some(c => /[가-힣]/.test(c.terms + c.mesh));
   const st = d.f.strict ?? p.strict ?? 'balanced';
+  const srD = (d.f.purpose ?? p.purpose) === 'sr', direct = srD && (d.direct ?? d.manual);
   return `
   <div class="panel form">
     <label>세부 프로젝트 이름<input id="f_name" value="${fv('name', p.name)}"></label>
@@ -1655,16 +1657,20 @@ function setupView(p) {
     ${aiSug && aiSug.pid === p.id ? `<div class="ai"><b>AI 제안</b> ${esc(aiSug.explain || '')}${aiSug.concepts.map((c, i) => `<div class="small" style="margin-top:6px"><b>개념 ${i + 1}${c.name ? ' · ' + esc(c.name) : ''}</b>: ${esc(c.terms.join(', '))}${c.mesh.length ? ` <span class="mute">(MeSH: ${esc(c.mesh.join(', '))})</span>` : ''}</div>`).join('')}<div class="bar" style="margin-top:8px"><button class="pri" data-act="applySug">개념 칸에 넣기</button><button data-act="dropSug">닫기</button></div></div>` : ''}
   </div>
   <div class="panel form">
-    <div><b>② 검색 개념</b><div class="small mute">모든 개념이 들어간 논문을 찾아요(그리고). 한 칸 안의 단어는 하나만 있어도 돼요(또는). 쉼표로 구분해 영어로 써 주세요.</div></div>
+    ${srD ? `<div class="seg" role="group" aria-label="검색식 만드는 방법"><button class="${direct ? '' : 'on'}" data-act="qMode" data-id="concept" aria-pressed="${!direct}">개념으로 만들기<small>쉬움</small></button><button class="${direct ? 'on' : ''}" data-act="qMode" data-id="direct" aria-pressed="${direct}">검색식 직접 입력<small>PubMed 검색식 그대로</small></button></div>` : ''}
+    ${direct ? `<label><b>② PubMed 검색식</b> <span>PubMed 검색창에 넣는 그대로 붙여 넣으세요. MeSH, [tiab], AND·OR·NOT, 괄호, 따옴표 모두 쓸 수 있어요. 출판 연도는 아래 칸에 넣으면 검색식 뒤에 자동으로 붙어요.</span>
+      <textarea id="f_query" class="qdirect" rows="7" spellcheck="false" placeholder='예: ("Depression"[MeSH Terms] OR depress*[tiab] OR anxiety[tiab]) AND ("Smoking"[MeSH Terms] OR smok*[tiab] OR tobacco[tiab])'>${esc(d.q)}</textarea></label>
+    <div class="bar" style="margin:0"><a href="https://pubmed.ncbi.nlm.nih.gov/?term=${encodeURIComponent(d.q || '')}" target="_blank" rel="noopener" id="pmOpen">PubMed에서 이 검색식 열어 보기 ↗</a><span class="small mute">PubMed 화면의 결과 수와 아래 숫자가 같으면 그대로 수집돼요</span></div>`
+    : `<div><b>② 검색 개념</b><div class="small mute">모든 개념이 들어간 논문을 찾아요(그리고). 한 칸 안의 단어는 하나만 있어도 돼요(또는). 쉼표로 구분해 영어로 써 주세요.</div></div>
     ${d.concepts.map((c, i) => `<div class="concept">
       <div class="cl">${i ? '<span class="and">그리고</span>' : ''}개념 ${i + 1}${c.name ? `<span class="cn">${esc(c.name)}</span>` : ''}</div>
       <div class="cf"><input data-cterm="${i}" value="${esc(c.terms)}" placeholder="${i === 0 ? '예: depression, depressive symptoms, anxiety' : '예: smoking, smoking cessation, tobacco'}" aria-label="개념 ${i + 1} 검색어"><input data-cmesh="${i}" class="mesh" value="${esc(c.mesh)}" placeholder="MeSH 용어 (선택) 예: Depression, Anxiety" aria-label="개념 ${i + 1} MeSH"></div>
-      <button class="ghost" data-act="delConcept" data-id="${i}" aria-label="개념 ${i + 1} 삭제" ${d.concepts.length < 2 ? 'disabled' : ''}>×</button></div>`).join('')}
-    <div class="bar"><button data-act="addConcept">+ 개념 추가</button><span class="grow"></span><span class="small"><b>검색할 곳</b></span>${[['pubmed', 'PubMed'], ['openalex', 'OpenAlex'], ['europepmc', 'Europe PMC']].map(([k, l]) => `<label class="src"><input type="checkbox" data-act="src" data-id="${k}" ${(p.sources || {})[k] ? 'checked' : ''}>${l}</label>`).join('')}</div>
+      <button class="ghost" data-act="delConcept" data-id="${i}" aria-label="개념 ${i + 1} 삭제" ${d.concepts.length < 2 ? 'disabled' : ''}>×</button></div>`).join('')}`}
+    <div class="bar">${direct ? '' : '<button data-act="addConcept">+ 개념 추가</button>'}<span class="grow"></span><span class="small"><b>검색할 곳</b></span>${[['pubmed', 'PubMed'], ['openalex', 'OpenAlex'], ['europepmc', 'Europe PMC']].map(([k, l]) => `<label class="src"><input type="checkbox" data-act="src" data-id="${k}" ${(p.sources || {})[k] ? 'checked' : ''}>${l}</label>`).join('')}</div>
     ${(d.f.purpose ?? p.purpose) === "sr" && ((p.sources || {}).openalex || (p.sources || {}).europepmc) ? `<div class="warn small">SR 모드에서 OpenAlex·Europe PMC를 켜면 PubMed 검색식이 아니라 개념 단어로 따로 찾아서 논문이 훨씬 많아지고 PubMed 결과와 개수가 달라져요. PubMed 검색 결과와 똑같이 맞추려면 PubMed만 켜 두세요.</div>` : ""}
     <div class="bar yr"><span class="small"><b>출판 연도</b></span><input id="f_yearFrom" type="number" min="1900" max="2100" inputmode="numeric" placeholder="처음부터" value="${fv('yearFrom', p.yearFrom)}" aria-label="출판 연도 시작"><span class="small">년 ~</span><input id="f_yearTo" type="number" min="1900" max="2100" inputmode="numeric" placeholder="지금까지" value="${fv('yearTo', p.yearTo)}" aria-label="출판 연도 끝"><span class="small">년</span><span class="small mute">비워 두면 연도 상관없이 모두 수집</span></div>
-    ${d.manual ? `<div class="warn">고급 설정에서 직접 쓴 검색식을 쓰고 있어서 개념 칸은 쓰이지 않아요. <button class="small" data-act="useConcepts">개념으로 다시 만들기</button></div>` : ''}
-    <div class="preview"><div class="small mute">이렇게 검색해요 (PubMed)</div><code id="qPreview">${esc(d.q || '개념을 입력하면 여기에 검색식이 만들어져요')}</code><div id="cnt" class="small"></div><div id="koWarn" class="warn">${ko ? KO_WARN : ''}</div></div>
+    ${d.manual && !direct ? `<div class="warn">고급 설정에서 직접 쓴 검색식을 쓰고 있어서 개념 칸은 쓰이지 않아요. <button class="small" data-act="useConcepts">개념으로 다시 만들기</button></div>` : ''}
+    <div class="preview">${direct ? `<div class="small mute">PubMed 결과 수${yrPm({ yearFrom: d.f.yearFrom ?? p.yearFrom, yearTo: d.f.yearTo ?? p.yearTo }) ? " (출판 연도 조건 포함)" : ""}</div>` : `<div class="small mute">이렇게 검색해요 (PubMed)</div>`}<code id="qPreview" ${direct ? "hidden" : ""}>${esc(d.q || '개념을 입력하면 여기에 검색식이 만들어져요')}</code><div id="cnt" class="small"></div><div id="koWarn" class="warn">${ko ? KO_WARN : ''}</div></div>
   </div>
   <div class="panel form">
     <label>③ 판단 기준 (선택) <span>AI 분석이 이 기준으로 점수를 매겨요 (예: 흡연이 보조 변수로만 쓰이면 낮게)</span><textarea id="f_criteria" rows="2">${fv('criteria', p.criteria)}</textarea></label>
@@ -1672,7 +1678,7 @@ function setupView(p) {
     <div class="spec">${SPEC_ITEMS.map(([k, l, ph]) => { const v = (p.spec || {})[k] || {}, m = d.f['spec_' + k + '_mode'] ?? v.mode ?? ''; return `<div class="sl">${l}</div><input id="f_spec_${k}_text" value="${fv('spec_' + k + '_text', v.text || '')}" placeholder="${esc(ph)}" aria-label="${l} 조건"><select id="f_spec_${k}_mode" aria-label="${l} 조건 강도">${SPEC_MODES.map(([o, ol]) => `<option value="${o}" ${m === o ? 'selected' : ''}>${ol}</option>`).join('')}</select>`; }).join('')}</div>
     <div class="small mute" style="margin-top:4px">검색 단계에서부터 거르려면(예: KYRBS만) ② 검색 개념에도 넣으세요. 조건을 바꾼 뒤 이미 분석한 논문은 "AI 다시 분석"을 눌러야 반영돼요.</div></div>
     <details><summary>고급 설정</summary><div class="form" style="margin-top:10px">
-      <label>PubMed 검색식 직접 편집 <span>여기를 고치면 개념 칸 대신 이 검색식을 써요</span><textarea id="f_query" rows="4">${esc(d.q)}</textarea></label>
+      ${direct ? '' : `<label>PubMed 검색식 직접 편집 <span>여기를 고치면 개념 칸 대신 이 검색식을 써요</span><textarea id="f_query" rows="4">${esc(d.q)}</textarea></label>`}
       <label>OpenAlex · Europe PMC · Google Scholar 검색식<textarea id="f_textQuery" rows="3" placeholder="${esc(toText(d.q))}">${esc(d.tq)}</textarea></label>
       <label>RISS 검색어 <span>한국어 키워드, 쉼표로 구분</span><input id="f_keywords" value="${fv('keywords', p.keywords)}"></label>
       <div class="row2">
@@ -1695,6 +1701,7 @@ function saveSetup(p) {
   const f = { name: String(g('name')).trim() || '이름 없음', description: String(g('description')).trim(), criteria: String(g('criteria')).trim(), keywords: String(g('keywords')).trim(),
     purpose: g('purpose') || p.purpose, firstMax: +g('firstMax') || 200, lastRun: g('lastRun') || null, query: (d.q || '').trim(), textQuery: (d.tq || '').trim(),
     strict: g('strict') || p.strict || 'balanced', concepts: d.manual ? null : draftConcepts(), gid: g('gid') || p.gid };
+  f.qDirect = (f.purpose === 'sr') && !!(d.direct ?? d.manual);
   f.spec = Object.fromEntries(SPEC_ITEMS.map(([k]) => [k, { text: String(g('spec_' + k + '_text') || '').trim(), mode: String(g('spec_' + k + '_mode') || '') }]));
   if (JSON.stringify(f.spec) !== JSON.stringify(Object.fromEntries(SPEC_ITEMS.map(([k]) => [k, { text: p.spec?.[k]?.text || '', mode: p.spec?.[k]?.mode || '' }])))) (p.history = p.history || []).push({ at: new Date().toISOString(), query: p.query || '', note: '항목별 조건 변경' });
   const changed = ['description', 'criteria', 'query', 'textQuery'].some(k => (p[k] || '') !== f[k]);
@@ -1979,6 +1986,7 @@ document.addEventListener('click', async e => {
     case 'dropSug': aiSug = null; render(); break;
     case 'addConcept': { if (!p) break; getDraft(p).concepts.push({ name: '', terms: '', mesh: '' }); render(); const L = document.querySelectorAll('[data-cterm]'); L[L.length - 1]?.focus(); break; }
     case 'delConcept': { if (!p) break; const d = getDraft(p); d.concepts.splice(+id, 1); refreshDraft(); render(); break; }
+    case 'qMode': { if (!p) break; const d = getDraft(p); if (id === 'direct') { d.direct = true; } else { if (d.manual && d.q.trim() && !confirm('개념으로 만들면 직접 쓴 검색식 대신 개념 칸에서 만든 검색식을 써요. 바꿀까요? (저장 전까지는 되돌릴 수 있어요)')) break; d.direct = false; d.manual = false; d.textManual = false; refreshDraft(); } render(); break; }
     case 'useConcepts': { if (!p) break; const d = getDraft(p); d.manual = false; d.textManual = false; refreshDraft(); render(); break; }
     case 'restore': {
       const h = p?.history?.[+id]; if (!h) break; const d = getDraft(p), cs = parseConcepts(h.query);
@@ -2061,7 +2069,7 @@ document.addEventListener('input', e => {
   if (t.dataset.note) { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; return; }
   if (!draft) return;
   if (t.dataset.cterm != null || t.dataset.cmesh != null) { const i = +(t.dataset.cterm ?? t.dataset.cmesh), c = draft.concepts[i]; if (c) { c[t.dataset.cterm != null ? 'terms' : 'mesh'] = t.value; refreshDraft(); } return; }
-  if (t.id === 'f_query') { draft.manual = true; draft.q = t.value; const pv = $('#qPreview'); if (pv) pv.textContent = t.value; previewCount(); return; }
+  if (t.id === 'f_query') { draft.manual = true; draft.q = t.value; if (!draft.textManual) draft.tq = toText(t.value); const pv = $('#qPreview'); if (pv) pv.textContent = t.value; const po = $('#pmOpen'); if (po) po.href = 'https://pubmed.ncbi.nlm.nih.gov/?term=' + encodeURIComponent(t.value); previewCount(); return; }
   if (t.id === 'f_textQuery') { draft.textManual = true; draft.tq = t.value; return; }
   if (t.id && t.id.startsWith('f_')) draft.f[t.id.slice(2)] = t.value;
 });
