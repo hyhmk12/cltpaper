@@ -97,6 +97,20 @@ ol.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .dlg h3{font-size:16px;margin:18px 0 8px;border-top:1px solid var(--line);padding-top:14px}
 .dlg.wide{max-width:860px}
 .prl li{padding:6px 0;border-bottom:1px solid var(--line)}
+.tag.retr,.warn.retr{color:#b91c1c;border-color:#b91c1c;font-weight:700}.tag.retr{background:light-dark(#fee2e2,#4a1414)}
+.warn.retr{background:light-dark(#fee2e2,#3a1212);border-left:3px solid #b91c1c;padding:6px 10px;border-radius:6px}
+.snowtag{color:#fff;font-weight:700;white-space:nowrap;align-self:center}
+.crumbs{margin:0 0 10px;color:var(--mute)}.crumbs a{color:var(--brand)}
+.panel.seed{border-left:4px solid var(--brand)}
+.panel.tgt{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.panel.tgt select{width:auto;max-width:100%}
+.sn{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;grid-template-columns:22px 52px minmax(0,1fr);gap:10px;align-items:start}
+.sn.has{background:light-dark(#f3f6ff,#1a2030)}
+.sn input[type=checkbox]{width:20px;height:20px;margin-top:4px}
+.snc{width:52px;border-radius:10px;background:light-dark(#eef2f7,#232a36);text-align:center;font-weight:800;font-size:16px;padding:6px 0;line-height:1.1}.snc small{display:block;font-size:10px;font-weight:500;color:var(--mute)}
+.sn .t{font-weight:600}
+.selbar{position:sticky;top:58px;z-index:3;background:var(--bg);padding:6px 0}
+a.btnlike{display:inline-flex;align-items:center;text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:13px;min-height:32px;background:var(--card)}
+@media(max-width:600px){.sn{grid-template-columns:22px minmax(0,1fr)}.snc{display:none}.selbar{top:96px}}
 .dlg .bar.stick{position:sticky;bottom:-20px;background:var(--bg);padding:12px 0 8px;margin:8px 0 -8px;border-top:1px solid var(--line)}
 .bar.yr input{width:110px}
 .pv{background:#fff;color:#111;border:1px solid var(--line);border-radius:8px;padding:18px 22px;max-height:62vh;overflow:auto;font:15px/1.7 'Times New Roman','Batang',serif}
@@ -234,7 +248,7 @@ function commit(o = {}) {
   scheduleSync();
   if (!o.quiet) render();
 }
-async function persist() { try { await idb.set('db', DB); await idb.set('meta', META); } catch (e) { console.warn(e); } }
+async function persist() { try { await idb.set("db", DB); await idb.set("meta", META); bcPost(); } catch (e) { console.warn(e); } }
 const touch = o => { o.u = Date.now(); return o; };
 
 function merge(a, b) {
@@ -354,14 +368,20 @@ function oaAbstract(inv) {
   for (const [w, pos] of Object.entries(inv)) for (const p of pos) arr[p] = w;
   return arr.filter(Boolean).join(' ');
 }
+const OA_SEL = 'id,doi,title,publication_year,publication_date,authorships,primary_location,abstract_inverted_index,biblio,ids,type,cited_by_count,is_retracted,referenced_works_count';
+const oaUrl = (path, params = '') => `https://api.openalex.org/${path}${path.includes('?') ? '&' : '?'}select=${OA_SEL}${params}${CFG.oaKey ? '&api_key=' + encodeURIComponent(CFG.oaKey) : ''}`;
 async function oaSearch(q, from, n, filter) {
-  let u = `https://api.openalex.org/works?per-page=${Math.min(n, 200)}&select=id,doi,title,publication_year,publication_date,authorships,primary_location,abstract_inverted_index,biblio,ids,type`;
+  let u = `https://api.openalex.org/works?per-page=${Math.min(n, 200)}&select=${OA_SEL}`;
   if (q) u += '&search=' + encodeURIComponent(q);
   const fl = [from && `from_publication_date:${from}`, filter].filter(Boolean);
   if (fl.length) u += '&filter=' + fl.join(',');
   if (CFG.oaKey) u += '&api_key=' + encodeURIComponent(CFG.oaKey);
   const j = await getJSON(u);
-  return (j.results || []).map(w => ({
+  return (j.results || []).map(oaMap);
+}
+function oaMap(w) {
+  return ({
+    cites: w.cited_by_count ?? null, retracted: !!w.is_retracted, nRefs: w.referenced_works_count ?? null,
     oaid: (w.id || '').replace('https://openalex.org/', ''),
     pmid: (w.ids?.pmid || '').replace(/\D/g, ''),
     doi: (w.doi || '').replace(/^https?:\/\/doi\.org\//, '').toLowerCase(),
@@ -372,7 +392,7 @@ async function oaSearch(q, from, n, filter) {
     volume: w.biblio?.volume || '', issue: w.biblio?.issue || '',
     pages: w.biblio?.first_page ? w.biblio.first_page + (w.biblio.last_page && w.biblio.last_page !== w.biblio.first_page ? '-' + w.biblio.last_page : '') : '',
     src: 'OpenAlex'
-  }));
+  });
 }
 /* Crossref: DOI가 있는 거의 모든 학술지(국내 학술지 포함). 인용 문장을 통째로 넣어도 찾아줌 */
 async function crSearch(q, n, doi) {
@@ -430,6 +450,9 @@ function addFound(pid, x, ix) {
     if (!(ex.authors || []).length && (x.authors || []).length) { ex.authors = x.authors; ch = true; }
     ex.sources = ex.sources || [];
     if (!ex.sources.includes(x.src)) { ex.sources.push(x.src); ch = true; }
+    if (x.cites != null && ex.cites !== x.cites) { ex.cites = x.cites; ex.citesAt = today(); ch = true; }
+    if (x.retracted && !ex.retracted) { ex.retracted = true; ch = true; }
+    if (x.oaid && !ex.oaid) { ex.oaid = x.oaid; ch = true; }
     if (ch) touch(ex);
     return false;
   }
@@ -438,6 +461,9 @@ function addFound(pid, x, ix) {
   for (const f of META_FIELDS) p[f] = x[f] || '';
   p.authors = x.authors || [];
   if (x.pubTypes) p.pubTypes = x.pubTypes;
+  if (x.cites != null) { p.cites = x.cites; p.citesAt = today(); }
+  if (x.retracted) p.retracted = true;
+  if (x.oaid) p.oaid = x.oaid;
   DB.papers[pid + '|' + key] = touch(p);
   if (p.pmid) ix.pm.set(p.pmid, p); if (p.doi) ix.doi.set(p.doi, p); if (nt.length > 20) ix.t.set(nt, p);
   return true;
@@ -995,6 +1021,7 @@ function entries(list) {
     e.label = c.some(z => z.label === 1) ? 1 : c.every(z => z.label === 0) ? 0 : null;
     e.read = c.some(z => z.read);
     e.tags = [...new Set(c.flatMap(z => z.tags || []))];
+    const cs = c.map(z => z.cites).filter(v => v != null); e.cites = cs.length ? Math.max(...cs) : null; e.retr = c.some(isRetr);
     let best = null;
     for (const z of c) { const pr = DB.projects[z.pid]; if (!pr) continue; const S = scores(pr); const v = { fin: S.fin.get(z.key) ?? 0, kw: S.kw.get(z.key), ml: S.ml.get(z.key) }; if (!best || v.fin > best.fin) best = v; }
     e.sc = best || { fin: 0 };
@@ -1009,6 +1036,7 @@ function copiesOf(key) { const all = scopePapers(); const b = all.find(x => x.ke
 const findP = key => copiesOf(key)[0];
 
 function render() {
+  if (SN.on) return renderSnow();
   if (ensureGroups()) commit({ quiet: true });
   const gs = groups();
   if (!curGroup()) { UI.gid = gs[0]?.id || null; UI.pid = null; }
@@ -1037,6 +1065,7 @@ function render() {
   saveUI();
   document.querySelectorAll("textarea[data-note]").forEach(t => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight + 2, 480) + "px"; });
   if (UI.curKey) document.querySelector(`.card[data-key="${CSS.escape(UI.curKey)}"]`)?.classList.add('cur');
+  if (UI.tab === "papers" || UI.tab === "refs") setTimeout(() => fillCites(scopePapers()), 600);
   if (UI.tab === 'setup' && p) setTimeout(previewCount, 0);
 }
 
@@ -1060,7 +1089,7 @@ function papersView() {
   if (UI.tagF && !tagsHere.some(([t]) => t === UI.tagF)) UI.tagF = '';
   let list = UI.tagF ? base.filter(e => e.tags.includes(UI.tagF)) : base.filter(e => f[2](e, mode));
   if (q) list = list.filter(e => e.copies.some(x => (x.title + ' ' + (x.abstract || '') + ' ' + (x.note || '') + ' ' + (x.journal || '')).toLowerCase().includes(q)));
-  const by = { score: (a, b) => b.sc.fin - a.sc.fin, new: (a, b) => String(b.x.date || b.x.year).localeCompare(String(a.x.date || a.x.year)), found: (a, b) => String(b.x.foundAt).localeCompare(String(a.x.foundAt)) };
+  const by = { score: (a, b) => b.sc.fin - a.sc.fin, new: (a, b) => String(b.x.date || b.x.year).localeCompare(String(a.x.date || a.x.year)), cites: (a, b) => (b.cites ?? -1) - (a.cites ?? -1), found: (a, b) => String(b.x.foundAt).localeCompare(String(a.x.foundAt)) };
   list.sort(by[UI.sort] || by.score);
   const shown = list.slice(0, UI.shown);
   const counts = STRICT.map(([k]) => base.filter(e => passStrict(e, k)).length);
@@ -1091,7 +1120,7 @@ function papersView() {
   <div class="bar">
     <input id="q" type="search" placeholder="제목·초록·메모 검색" value="${esc(UI.q)}" style="max-width:320px">
     <select id="range" style="max-width:150px" aria-label="기간">${[['all', '전체 기간'], ['w1', '최근 1주'], ['m1', '최근 1달'], ['m3', '최근 3달'], ['y1', '최근 1년']].map(([v, l]) => `<option value="${v}" ${(UI.range || 'all') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <select id="sort" style="max-width:160px" aria-label="정렬"><option value="score" ${UI.sort === 'score' ? 'selected' : ''}>점수순</option><option value="new" ${UI.sort === 'new' ? 'selected' : ''}>출판 최신순</option><option value="found" ${UI.sort === 'found' ? 'selected' : ''}>수집 최신순</option></select>
+    <select id="sort" style="max-width:160px" aria-label="정렬"><option value="score" ${UI.sort === 'score' ? 'selected' : ''}>점수순</option><option value="new" ${UI.sort === 'new' ? 'selected' : ''}>출판 최신순</option><option value="cites" ${UI.sort === "cites" ? "selected" : ""}>인용 많은순</option><option value="found" ${UI.sort === 'found' ? 'selected' : ''}>수집 최신순</option></select>
     <span class="grow"></span>
     ${gmOn() ? `<button data-act="aiBatch" ${busy ? 'disabled' : ''}>AI 분석: 보이는 상위 5편</button>` : ''}
   </div>
@@ -1111,7 +1140,7 @@ function card(e) {
     <div class="sc" style="--h:${h}" title="키워드 ${e.sc.kw ?? '-'} · 학습 ${e.sc.ml ?? '-'} · AI ${x.aiScore ?? '-'}">${s}</div>
     <div>
       <div class="t" data-act="open" data-id="${k}">${esc(x.title)}</div>
-      <div class="m">${esc([x.journalAbbr || x.journal, x.year].filter(Boolean).join(' · '))}${subTags}${srcs.map(z => `<span class="tag">${esc(z)}</span>`).join('')}${(x.pubTypes || []).some(t => /Review/.test(t)) ? '<span class="tag">Review</span>' : ''}${xa ? '<span class="tag">AI</span>' : ''}${e.tags.map(t => `<span class="tag ut">${esc(t)}</span>`).join('')}</div>
+      <div class="m">${esc([x.journalAbbr || x.journal, x.year].filter(Boolean).join(' · '))}${subTags}${srcs.map(z => `<span class="tag">${esc(z)}</span>`).join('')}${(x.pubTypes || []).some(t => /Review/.test(t)) ? '<span class="tag">Review</span>' : ''}${e.cites != null ? `<span class="tag" title="OpenAlex 인용 횟수">인용 ${e.cites}</span>` : ''}${e.retr ? '<span class="tag retr">⚠ 철회된 논문</span>' : ''}${xa ? '<span class="tag">AI</span>' : ''}${e.tags.map(t => `<span class="tag ut">${esc(t)}</span>`).join('')}</div>
       ${memoBlock(e, k)}
       <div class="acts">
         <button class="b-star ${e.starred ? 'on' : ''}" data-act="star" data-id="${k}">${e.starred ? '⭐ 레퍼런스' : '☆ 레퍼런스'}</button>
@@ -1121,6 +1150,7 @@ function card(e) {
         ${UI.noteEdit === x.key ? '' : `<button data-act="noteEdit" data-id="${k}">${note ? '✏️ 메모 수정' : '📝 메모'}</button>`}
         <button data-act="open" data-id="${k}">${open ? '접기' : '초록 보기'}</button>
         ${gmOn() ? `<button data-act="ai" data-id="${k}">${xa ? 'AI 다시 분석' : 'AI 분석'}</button>` : ''}
+        <a href="#snow=${encodeURIComponent(x.oaid || ident(x))}&to=${encodeURIComponent(x.pid)}" target="_blank" rel="noopener" title="새 탭에서 이 논문의 참고문헌·인용 논문 보기">🔗 참고·인용 논문</a>
         ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${x.pmid ? 'PubMed' : 'DOI'} ↗</a>` : ''}
       </div>
       ${UI.tagOpen === x.key ? `<div class="tagpick">${tagCounts(allPapers()).map(([t]) => `<button class="chip ut ${e.tags.includes(t) ? 'on' : ''}" data-act="tagToggle" data-id="${k}" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<input data-newtag="${k}" placeholder="새 라벨: 글자나 이모지 입력 후 Enter (예: 🔥, 방법론 참고, 서론)" aria-label="새 라벨"></div>` : ''}
@@ -1217,6 +1247,7 @@ function openRefPreview() {
     ${o.L.length ? (o.raw ? `<pre class="pv">${esc(o.t)}</pre>`
       : `<div class="pv ${o.num ? 'num' : 'hang'}">${o.L.map((r, i) => `<p>${o.num ? `<span class="n">${i + 1}.</span>` : ''}<span>${r.h}</span></p>`).join('')}</div>`)
       : '<div class="mute">체크(☑)한 레퍼런스가 없어요.</div>'}
+    ${refList().list.some(e => e.use && e.copies.some(isRetr)) ? `<div class="warn retr" style="margin-top:8px">⚠ 체크한 레퍼런스 중 철회(Retracted)된 논문이 ${refList().list.filter(e => e.use && e.copies.some(isRetr)).length}편 있어요.</div>` : ''}
     <div class="small mute" style="margin-top:8px">${ALPHA.has(UI.refStyle) ? 'APA · Chicago · Harvard 는 첫 저자 성 알파벳순으로 정렬돼요. ' : ''}${o.raw ? 'EndNote·Zotero 등에 가져오기용 형식이에요.' : '복사하면 Word·한글에 기울임꼴(저널명 등)까지 그대로 붙여넣어져요.'}</div></div>`;
   m.hidden = false;
   const pv = m.querySelector('.pv'); if (pv) pv.scrollTop = sc;
@@ -1239,6 +1270,7 @@ function refsView() {
     <button data-act="refPreview" ${use.length ? "" : "disabled"}>👁 미리보기</button>
     <button class="pri" data-act="copyRefs" ${use.length ? '' : 'disabled'}>☑ 체크한 ${use.length}편 복사</button>
   </div>
+  ${list.some(e => e.copies.some(isRetr)) ? `<div class="warn retr" style="margin-bottom:8px">⚠ 레퍼런스 중 ${list.filter(e => e.copies.some(isRetr)).length}편이 철회(Retracted)된 논문이에요. 아래에서 빨간 표시를 확인하세요.</div>` : ''}
   <div class="info">${p ? '이 세부 프로젝트에서 ⭐한 논문이에요.' : `세부 프로젝트에서 ⭐한 논문을 한곳에 모았어요.${dup ? ` 여러 세부 프로젝트에 겹친 ${dup}편은 하나로 합쳤어요.` : ''} 여기서 정한 순서와 ☑는 큰 프로젝트 전체 목록에 따로 저장돼요.`} ${alpha ? 'APA · Chicago · Harvard 는 첫 저자 성 알파벳순이 규칙이라 자동으로 정렬해요.' : sub ? '순서를 바꾸려면 "전체"를 눌러 주세요.' : '↑↓ 로 순서(번호)를 바꿔요.'}${nMiss ? ` <span class="warn">⚠ ${nMiss}편은 정보가 부족해요 — ✏️ 정보 수정에서 입력하면 바로 고쳐져요</span>` : ''}</div>
   ${list.length ? `<ol class="list">${list.map((e, i) => {
     const x = e.x, on = e.use, r = fmtRef(x, UI.refStyle), m = refMissing(x), k = esc(x.key), ed = UI.refEdit === x.key;
@@ -1247,10 +1279,10 @@ function refsView() {
       <input type="checkbox" style="width:22px;height:22px" data-act="useRef" data-id="${k}" ${on ? 'checked' : ''} aria-label="복사에 포함">
       <div><div class="txt">${UI.refNum && on && !/bibtex|ris/.test(UI.refStyle) ? `<b>${++n}.</b> ` : ''}${r.h}</div>
       ${p ? '' : `<div>${[...new Set(e.copies.map(c => subName(c.pid)))].map(nm => `<span class="tag st" style="margin:4px 4px 0 0">${esc(nm)}</span>`).join('')}</div>`}
-      ${m.length ? `<div class="warn">빠진 정보: ${m.join(', ')}</div>` : ''}${x.edited ? '<div class="small mute">✏️ 직접 고친 정보</div>' : ''}${memoBlock(e, k)}
+      ${e.copies.some(isRetr) ? '<div class="warn retr">⚠ 철회(Retracted)된 논문이에요. 인용하지 않는 것이 좋아요.</div>' : ''}${x.cites != null ? `<span class="small mute">인용 ${x.cites}회 · </span>` : ''}${m.length ? `<div class="warn">빠진 정보: ${m.join(', ')}</div>` : ''}${x.edited ? '<div class="small mute">✏️ 직접 고친 정보</div>' : ''}${memoBlock(e, k)}
       ${ed ? `<div class="form" style="margin-top:10px">${EDIT_FIELDS.map(([f, l]) => `<label>${l}${f === 'authors' || f === 'title' ? `<textarea id="e_${f}" rows="2">${esc(f === 'authors' ? authorsText(x) : x[f] || '')}</textarea>` : `<input id="e_${f}" value="${esc(x[f] || '')}">`}</label>`).join('')}
         <div class="bar"><button class="pri" data-act="saveRef" data-id="${k}">저장</button><button data-act="editRef" data-id="">취소</button>${x.pmid ? `<button data-act="resetRef" data-id="${k}">PubMed 원래 값으로</button>` : ''}</div></div>` : ''}</div>
-      <div class="ctl">${canMove ? `<button data-act="up" data-id="${k}" ${i ? '' : 'disabled'} aria-label="위로">↑</button><button data-act="down" data-id="${k}" ${i < list.length - 1 ? '' : 'disabled'} aria-label="아래로">↓</button>` : ''}<button data-act="copy1" data-id="${k}">복사</button><button data-act="editRef" data-id="${ed ? '' : k}">✏️ 정보 수정</button><button data-act="star" data-id="${k}">⭐ 해제</button></div>
+      <div class="ctl">${canMove ? `<button data-act="up" data-id="${k}" ${i ? '' : 'disabled'} aria-label="위로">↑</button><button data-act="down" data-id="${k}" ${i < list.length - 1 ? '' : 'disabled'} aria-label="아래로">↓</button>` : ''}<a class="btnlike" href="#snow=${encodeURIComponent(x.oaid || ident(x))}&to=${encodeURIComponent(x.pid)}" target="_blank" rel="noopener" title="새 탭에서 이 논문의 참고문헌·인용 논문 보기">🔗 참고·인용</a><button data-act="copy1" data-id="${k}">복사</button><button data-act="editRef" data-id="${ed ? '' : k}">✏️ 정보 수정</button><button data-act="star" data-id="${k}">⭐ 해제</button></div>
     </li>`;
   }).join('')}</ol>` : '<div class="panel mute">아직 ⭐ 한 논문이 없어요. 위에서 찾아 추가하거나, 논문 목록에서 ⭐를 눌러 주세요.</div>'}`;
 }
@@ -1632,6 +1664,17 @@ document.addEventListener('click', async e => {
       render(); toast('되돌렸어요. 저장을 눌러야 적용돼요'); break;
     }
     case 'settings': openSettings(); break;
+    case 'snowTab': SN.tab = id; SN.sel.clear(); renderSnow(); window.scrollTo(0, 0); break;
+    case 'snowRetry': SN.cache.delete(SN.id); snowLoad(SN.id); break;
+    case 'snowOpen': SN.open = SN.open === id ? null : id; renderSnow(); break;
+    case 'snowMore': snowMore(); break;
+    case 'snowClear': SN.sel.clear(); renderSnow(); break;
+    case 'snowAdd': { const x = snowFind(id); if (x && snowAddOne(x, el.dataset.v === 'star')) { commit(); toast(`${subName(SN.to)}에 ${el.dataset.v === 'star' ? '레퍼런스로' : ''} 추가했어요`); } break; }
+    case 'snowMove': { const x = snowFind(id); if (x && snowMoveOne(x)) { commit(); toast(`${subName(SN.to)}(으)로 옮겼어요`); } break; }
+    case 'snowBulk': {
+      let n = 0; for (const oid of SN.sel) { const x = snowFind(oid); if (x && snowAddOne(x, el.dataset.v === 'star')) n++; }
+      SN.sel.clear(); commit(); toast(`${n}편을 ${subName(SN.to)}에 ${el.dataset.v === 'star' ? '레퍼런스로 ' : ''}추가했어요`); break;
+    }
     case 'closeModal': $('#modal').hidden = true; break;
     case 'saveManager': { let n = 0; document.querySelectorAll('#modal [data-gname]').forEach(i => { const g = DB.groups[i.dataset.gname], v = i.value.trim(); if (g && v && g.name !== v) { g.name = v; touch(g); n++; } }); document.querySelectorAll('#modal [data-pname]').forEach(i => { const s = DB.projects[i.dataset.pname], v = i.value.trim(); if (s && v && s.name !== v) { s.name = v; touch(s); n++; } }); commit(); $('#modal').hidden = true; toast(n ? '저장했어요' : '저장했어요 (바뀐 이름 없음)'); break; }
     case 'loadModels': {
@@ -1688,6 +1731,7 @@ document.addEventListener('keydown', e => {
 let qT, noteT = {};
 document.addEventListener('input', e => {
   const t = e.target;
+  if (t.id === "snowQ") { clearTimeout(qT); qT = setTimeout(() => { SN.q = t.value; SN.focusQ = t.selectionStart || t.value.length; renderSnow(); }, 250); return; }
   if (t.id === 'q') { clearTimeout(qT); qT = setTimeout(() => { UI.q = t.value; UI.shown = 30; const pos = t.selectionStart; render(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); }, 250); return; }
   if (t.dataset.note) { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; return; }
   if (!draft) return;
@@ -1705,6 +1749,11 @@ document.addEventListener('change', e => {
   if (t.id === 'pruneAll') document.querySelectorAll('[data-prune]').forEach(c => { c.checked = t.checked; });
   if (t.id === 'f_yearFrom' || t.id === 'f_yearTo') { if (draft) draft.f[t.id.slice(2)] = t.value; previewCount(); }
   if (t.id === 'pvStyle') { UI.refStyle = t.value; render(); openRefPreview(); }
+  if (t.id === 'snowTo') { SN.to = t.value; history.replaceState(null, '', `#snow=${encodeURIComponent(SN.id)}&to=${encodeURIComponent(SN.to)}`); renderSnow(); }
+  if (t.id === 'snowSort') { SN.sort = t.value; renderSnow(); }
+  if (t.id === 'snowHide') { SN.hide = t.checked; renderSnow(); }
+  if (t.id === 'snowAll') { snowList().forEach(e => t.checked ? SN.sel.add(e.x.oaid) : SN.sel.delete(e.x.oaid)); renderSnow(); }
+  if (t.dataset.snsel) { t.checked ? SN.sel.add(t.dataset.snsel) : SN.sel.delete(t.dataset.snsel); renderSnow(); }
   if (t.id === 'pvNum') { UI.refNum = t.checked; render(); openRefPreview(); }
   if (t.id === 'findTarget') UI.findTarget = t.value;
   if (draft && t.id && t.id.startsWith('f_') && t.tagName === 'SELECT') draft.f[t.id.slice(2)] = t.value;
@@ -1728,9 +1777,207 @@ $('#fileIn').addEventListener('change', async e => {
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ghOn()) sync(); });
 
+/* ============ 인용 횟수 · 철회 여부 (OpenAlex, 무료) ============ */
+const isRetr = x => !!x.retracted || (x.pubTypes || []).some(t => /Retracted Publication/i.test(t));
+const citeTried = new Set(); let citeBusy = false;
+async function fillCites(list, force) {
+  const old = daysAgo(null, 30);
+  const need = list.filter(x => (x.pmid || x.doi) && !citeTried.has(x.pid + '|' + x.key) && (force || !x.citesAt || (x.starred && x.citesAt < old)));
+  if (!need.length || citeBusy) return 0;
+  citeBusy = true; need.forEach(x => citeTried.add(x.pid + '|' + x.key));
+  let n = 0;
+  const put = (m, k, x) => { if (!m.has(k)) m.set(k, []); m.get(k).push(x); };
+  const apply = (w, xs) => { for (const x of xs || []) { const c = w.cited_by_count ?? null, r = !!w.is_retracted; if (x.cites !== c || x.retracted !== r || !x.oaid) { x.cites = c; x.retracted = r || !!x.retracted; x.oaid = x.oaid || (w.id || '').replace('https://openalex.org/', ''); n++; } x.citesAt = today(); touch(x); } };
+  try {
+    const byPm = new Map(), byDoi = new Map();
+    for (const x of need) x.pmid ? put(byPm, x.pmid, x) : put(byDoi, x.doi, x);
+    const pms = [...byPm.keys()], dois = [...byDoi.keys()].filter(d => !/[|,]/.test(d));
+    for (let i = 0; i < pms.length; i += 50) {
+      const j = await getJSON(oaUrl(`works?per-page=50&filter=pmid:${pms.slice(i, i + 50).join('|')}`));
+      for (const w of j.results || []) { const pm = String(w.ids?.pmid || '').replace(/\D/g, ''); apply(w, byPm.get(pm)); }
+    }
+    for (let i = 0; i < dois.length; i += 40) {
+      const j = await getJSON(oaUrl(`works?per-page=50&filter=doi:${dois.slice(i, i + 40).map(d => encodeURIComponent('https://doi.org/' + d)).join('|')}`));
+      for (const w of j.results || []) apply(w, byDoi.get(String(w.doi || '').replace(/^https?:\/\/doi\.org\//, '').toLowerCase()));
+    }
+  } catch (e) { console.warn('cites', e); }
+  finally { citeBusy = false; }
+  if (n) commit(); else if (need.some(x => x.citesAt)) commit({ quiet: true });
+  return n;
+}
+
+/* ============ 탭 사이 동기화: 다른 탭(참고·인용 탐색)에서 바꾼 것을 바로 반영 ============ */
+const bc = 'BroadcastChannel' in window ? new BroadcastChannel('pc-db') : null;
+function bcPost() { try { bc && bc.postMessage(Date.now()); } catch (e) {} }
+if (bc) bc.onmessage = async () => {
+  try {
+    const d = await idb.get('db'); if (!d) return;
+    DB = merge(DB, d); DB.groups = DB.groups || {};
+    const a = document.activeElement;
+    if (a && /INPUT|TEXTAREA/.test(a.tagName) && a.closest('#main')) return;   // 입력 중이면 화면은 그대로 (데이터만 합침)
+    render();
+  } catch (e) { console.warn(e); }
+};
+
+/* ============ 참고·인용 논문 탐색 (새 탭) ============ */
+const SN = { on: false, id: '', to: '', tab: 'refs', sort: 'cites', q: '', hide: false, open: null, sel: new Set(), cache: new Map(), trail: [] };
+function snowInit() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const id = h.get('snow'); if (!id) return false;
+  SN.on = true; SN.to = h.get('to') || SN.to;
+  if (!DB.projects[SN.to] || DB.projects[SN.to].deleted) SN.to = projects()[0]?.id || '';
+  const at = SN.trail.findIndex(t => t.id === id);
+  if (at >= 0) SN.trail = SN.trail.slice(0, at + 1); else SN.trail.push({ id, title: '' });
+  if (SN.id !== id) { SN.id = id; SN.sel.clear(); SN.open = null; SN.q = ''; }
+  snowLoad(id);
+  return true;
+}
+function snowLocal(id) { return allPapers().find(x => ident(x) === id || x.oaid === id); }
+async function snowLoad(id) {
+  let c = SN.cache.get(id);
+  if (c && (c.loading || c.seed)) { renderSnow(); return; }
+  c = { loading: true }; SN.cache.set(id, c); renderSnow();
+  try {
+    const loc = snowLocal(id);
+    let w;
+    if (/^W\d+$/i.test(id)) w = await getJSON(oaUrl('works/' + id));
+    else if (loc?.oaid) w = await getJSON(oaUrl('works/' + loc.oaid));
+    else if (id.startsWith('pm')) w = await getJSON(oaUrl('works/pmid:' + id.slice(2)));
+    else if (id.startsWith('doi:')) w = await getJSON(oaUrl('works/doi:' + id.slice(4)));
+    else {
+      const t = loc?.title || id.slice(2);
+      const j = await getJSON(oaUrl(`works?per-page=1&search=${encodeURIComponent(t)}`));
+      w = (j.results || [])[0]; if (!w) throw new Error('OpenAlex에서 이 논문을 찾지 못했어요');
+    }
+    c.seed = oaMap(w);
+    const [r1, r2] = await Promise.all([
+      getJSON(oaUrl(`works?filter=cited_by:${c.seed.oaid}&per-page=200`)),
+      getJSON(oaUrl(`works?filter=cites:${c.seed.oaid}&per-page=100&sort=cited_by_count:desc`))
+    ]);
+    c.refs = (r1.results || []).map(oaMap); c.refsTotal = r1.meta?.count ?? c.refs.length;
+    c.cites = (r2.results || []).map(oaMap); c.citesTotal = r2.meta?.count ?? c.cites.length; c.citesPage = 1;
+    const tr = SN.trail.find(t => t.id === id); if (tr) tr.title = c.seed.title;
+    // 시드 논문의 인용 횟수·철회 여부를 내 논문에도 반영
+    if (loc) for (const x of allPapers().filter(z => ident(z) === ident(loc))) { x.cites = c.seed.cites; x.citesAt = today(); x.oaid = c.seed.oaid; if (c.seed.retracted) x.retracted = true; touch(x); }
+  } catch (e) { c.err = e.message; }
+  finally { c.loading = false; }
+  renderSnow();
+}
+async function snowMore() {
+  const c = SN.cache.get(SN.id); if (!c?.seed || c.moreLoading) return;
+  c.moreLoading = true; renderSnow();
+  try {
+    const j = await getJSON(oaUrl(`works?filter=cites:${c.seed.oaid}&per-page=100&page=${c.citesPage + 1}&sort=cited_by_count:desc`));
+    c.cites.push(...(j.results || []).map(oaMap)); c.citesPage++;
+  } catch (e) { toast('더 불러오지 못했어요: ' + e.message); }
+  finally { c.moreLoading = false; renderSnow(); }
+}
+function snowIndex() {
+  const pm = new Map(), doi = new Map(), t = new Map(), oa = new Map();
+  const put = (m, k, x) => { if (!k) return; if (!m.has(k)) m.set(k, []); m.get(k).push(x); };
+  for (const x of allPapers()) { put(pm, x.pmid, x); put(doi, x.doi, x); put(oa, x.oaid, x); const n = normT(x.title); if (n.length > 20) put(t, n, x); }
+  return x => { const s = new Set([...(pm.get(x.pmid) || []), ...(doi.get(x.doi) || []), ...(oa.get(x.oaid) || []), ...(t.get(normT(x.title)) || [])]); return [...s]; };
+}
+function snowList() {
+  const c = SN.cache.get(SN.id); if (!c?.seed) return [];
+  const src = c[SN.tab] || [], q = SN.q.trim().toLowerCase(), have = snowIndex();
+  let L = src.map((x, i) => ({ x, i, have: have(x) }));
+  if (q) L = L.filter(e => (e.x.title + ' ' + e.x.journal + ' ' + (e.x.authors || []).map(a => a.last).join(' ')).toLowerCase().includes(q));
+  if (SN.hide) L = L.filter(e => !e.have.length);
+  const by = { cites: (a, b) => (b.x.cites ?? -1) - (a.x.cites ?? -1), new: (a, b) => String(b.x.date || b.x.year).localeCompare(String(a.x.date || a.x.year)), old: (a, b) => String(a.x.date || a.x.year).localeCompare(String(b.x.date || b.x.year)), orig: (a, b) => a.i - b.i };
+  return L.sort(by[SN.sort] || by.cites);
+}
+const auShort = x => (x.authors || []).slice(0, 3).map(a => a.collective || a.last).join(', ') + ((x.authors || []).length > 3 ? ' 외' : '');
+function snowTargets() {
+  return groups().map(g => `<optgroup label="${esc(g.name)}">${subsOf(g.id).map(s => `<option value="${esc(s.id)}" ${SN.to === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('');
+}
+function renderSnow() {
+  $('#nav').innerHTML = `<span class="snowtag">🔗 참고·인용 논문 탐색</span>`;
+  const c = SN.cache.get(SN.id) || {}, s = c.seed;
+  document.title = s ? '참고·인용: ' + s.title.slice(0, 60) : '참고·인용 논문 탐색';
+  const tgt = DB.projects[SN.to];
+  const crumbs = SN.trail.map((t, i) => i === SN.trail.length - 1 ? `<b>${esc((t.title || '불러오는 중…').slice(0, 50))}</b>` : `<a href="#snow=${encodeURIComponent(t.id)}&to=${encodeURIComponent(SN.to)}">${esc((t.title || t.id).slice(0, 40))}</a>`).join(' › ');
+  let body;
+  if (c.loading) body = '<div class="panel mute">OpenAlex에서 참고문헌과 인용 논문을 불러오는 중…</div>';
+  else if (c.err) body = `<div class="panel"><div class="warn">불러오지 못했어요: ${esc(c.err)}</div><button data-act="snowRetry">다시 시도</button></div>`;
+  else if (!s) body = '';
+  else {
+    const have = snowIndex(), sh = have(s), L = snowList(), tab = SN.tab;
+    const total = tab === 'refs' ? c.refsTotal : c.citesTotal, got = (c[tab] || []).length;
+    const selN = [...SN.sel].length;
+    body = `
+    <div class="panel seed">
+      <div class="t" style="font-size:19px;font-weight:700">${esc(s.title)}</div>
+      <div class="m">${esc([auShort(s), s.journal, s.year].filter(Boolean).join(' · '))} · 인용 ${s.cites ?? '-'}회${s.retracted ? ' <span class="tag retr">⚠ 철회된 논문</span>' : ''}${sh.map(x => `<span class="tag st">${esc(subName(x.pid))}${x.starred ? ' ⭐' : ''}</span>`).join('')}</div>
+      <div class="acts">${s.doi ? `<a href="https://doi.org/${esc(s.doi)}" target="_blank" rel="noopener">DOI ↗</a>` : ''}${s.pmid ? `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(s.pmid)}/" target="_blank" rel="noopener">PubMed ↗</a>` : ''}<a href="https://openalex.org/${esc(s.oaid)}" target="_blank" rel="noopener">OpenAlex ↗</a></div>
+    </div>
+    <div class="panel tgt"><label class="small"><b>추가·옮길 곳</b></label> <select id="snowTo" aria-label="추가할 세부 프로젝트">${snowTargets()}</select>
+      <span class="small mute">여기서 추가한 논문은 원래 탭의 그 세부 프로젝트에도 바로 보여요 (관련으로 표시)</span></div>
+    <div class="tabs">
+      <button data-act="snowTab" data-id="refs" class="${tab === 'refs' ? 'on' : ''}">이 논문이 인용한 논문 (참고문헌) ${c.refsTotal ?? 0}</button>
+      <button data-act="snowTab" data-id="cites" class="${tab === 'cites' ? 'on' : ''}">이 논문을 인용한 논문 ${c.citesTotal ?? 0}</button>
+    </div>
+    <div class="bar">
+      <input id="snowQ" type="search" placeholder="제목·저자·저널로 거르기" value="${esc(SN.q)}" style="max-width:300px">
+      <select id="snowSort" style="max-width:170px" aria-label="정렬">${[['cites', '인용 많은순'], ['new', '최신순'], ['old', '오래된순'], ['orig', '원래 순서']].map(([k, l]) => `<option value="${k}" ${SN.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label class="src"><input type="checkbox" id="snowHide" ${SN.hide ? 'checked' : ''}>이미 있는 논문 숨기기</label>
+      <span class="grow"></span><span class="small mute">${L.length}편 보는 중${got < (total || 0) ? ` · 전체 ${total}편 중 ${got}편 불러옴` : ''}</span>
+    </div>
+    <div class="bar selbar"><label class="src"><input type="checkbox" id="snowAll" ${L.length && L.every(e => SN.sel.has(e.x.oaid)) ? 'checked' : ''}>보이는 것 모두 선택</label>
+      ${selN ? `<b class="small">${selN}편 선택</b><button class="pri small" data-act="snowBulk" data-v="add">＋ 논문에 추가</button><button class="small" data-act="snowBulk" data-v="star">⭐ 레퍼런스로</button><button class="ghost small" data-act="snowClear">선택 해제</button>` : '<span class="small mute">체크해서 여러 편을 한꺼번에 추가할 수 있어요</span>'}</div>
+    ${L.length ? `<ol class="list">${L.map(e => snowRow(e, tgt)).join('')}</ol>` : `<div class="panel mute">${got ? '조건에 맞는 논문이 없어요.' : tab === 'refs' ? 'OpenAlex에 이 논문의 참고문헌 정보가 없어요.' : '아직 이 논문을 인용한 논문이 없어요.'}</div>`}
+    ${tab === 'cites' && got < (c.citesTotal || 0) ? `<button class="more" data-act="snowMore" ${c.moreLoading ? 'disabled' : ''}>${c.moreLoading ? '불러오는 중…' : `더 불러오기 (${c.citesTotal - got}편 남음)`}</button>` : ''}
+    ${tab === 'refs' && got < (c.refsTotal || 0) ? `<div class="small mute">참고문헌 중 ${c.refsTotal - got}편은 OpenAlex에서 정보를 못 받았어요.</div>` : ''}`;
+  }
+  $('#main').innerHTML = `<div class="crumbs small">${crumbs}</div>${body}`;
+  if (SN.focusQ) { const i = $('#snowQ'); if (i) { i.focus(); i.setSelectionRange(SN.focusQ, SN.focusQ); } SN.focusQ = 0; }
+}
+function snowRow(e, tgt) {
+  const x = e.x, id = esc(x.oaid), inT = e.have.filter(h => h.pid === SN.to), other = e.have.filter(h => h.pid !== SN.to);
+  const star = e.have.some(h => h.starred);
+  return `<li class="sn ${e.have.length ? 'has' : ''}">
+    <input type="checkbox" data-snsel="${id}" ${SN.sel.has(x.oaid) ? 'checked' : ''} aria-label="선택">
+    <div class="snc" title="인용 횟수">${x.cites ?? '-'}<small>인용</small></div>
+    <div>
+      <div class="t" data-act="snowOpen" data-id="${id}">${esc(x.title)}</div>
+      <div class="m">${esc([auShort(x), x.journal, x.year].filter(Boolean).join(' · '))}${x.retracted ? '<span class="tag retr">⚠ 철회된 논문</span>' : ''}${[...new Set(e.have.map(h => h.pid))].map(pid => `<span class="tag st">${esc(subName(pid))}${e.have.some(h => h.pid === pid && h.starred) ? ' ⭐' : ''}</span>`).join('')}</div>
+      ${SN.open === x.oaid ? `<div class="abs" style="margin-top:6px">${x.abstract ? fmtAbs(x.abstract) : '<span class="mute">초록이 없어요.</span>'}</div>` : ''}
+      <div class="acts">
+        ${inT.length ? `<span class="small mute" style="align-self:center">✓ ${esc(tgt?.name || '')}에 있음</span>` : `<button class="pri" data-act="snowAdd" data-id="${id}" data-v="add">＋ 논문에 추가</button>`}
+        ${star && inT.some(h => h.starred) ? '' : `<button class="b-star" data-act="snowAdd" data-id="${id}" data-v="star">⭐ 레퍼런스로</button>`}
+        ${!inT.length && other.length ? `<button data-act="snowMove" data-id="${id}" title="${esc(subName(other[0].pid))}에 있는 것을 옮겨요 (⭐·판단·메모 유지)">→ ${esc((tgt?.name || '').slice(0, 14))}(으)로 옮기기</button>` : ''}
+        <button data-act="snowOpen" data-id="${id}">${SN.open === x.oaid ? '초록 닫기' : '초록'}</button>
+        <a href="#snow=${encodeURIComponent(x.oaid)}&to=${encodeURIComponent(SN.to)}" title="이 논문의 참고문헌·인용 논문으로 이동">🔗 이 논문에서 더 찾기</a>
+        ${x.doi ? `<a href="https://doi.org/${esc(x.doi)}" target="_blank" rel="noopener">DOI ↗</a>` : x.pmid ? `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(x.pmid)}/" target="_blank" rel="noopener">PubMed ↗</a>` : ''}
+      </div>
+    </div></li>`;
+}
+function snowFind(oaid) { const c = SN.cache.get(SN.id); return (c?.refs || []).concat(c?.cites || []).find(x => x.oaid === oaid); }
+function snowAddOne(x, star) {
+  const tp = SN.to; if (!DB.projects[tp]) { toast('추가할 세부 프로젝트를 골라 주세요'); return false; }
+  const s = SN.cache.get(SN.id)?.seed;
+  addFound(tp, { ...x, src: '참고·인용' }, buildIndex(tp));
+  const ex = lookup(tp, x); if (!ex) return false;
+  if (star) markStar(ex, true); else if (ex.label == null) ex.label = 1;
+  ex.read = true;
+  if (!(ex.sources || []).includes('참고·인용')) ex.sources = [...(ex.sources || []), '참고·인용'];
+  if (s && !ex.via) ex.via = s.title.slice(0, 120);
+  touch(ex);
+  return true;
+}
+function snowMoveOne(x) {
+  const tp = SN.to, have = snowIndex()(x), cur = have.find(h => h.pid !== tp);
+  if (!cur || have.some(h => h.pid === tp)) return false;
+  const nx = { ...cur, pid: tp }; delete nx.refPos;
+  DB.papers[tp + '|' + cur.key] = touch(nx);
+  cur.deleted = true; touch(cur);
+  return true;
+}
 /* ============ 시작 ============ */
 (async () => {
   try { const d = await idb.get('db'); if (d && d.projects) DB = d; DB.groups = DB.groups || {}; const m = await idb.get('meta'); if (m) META = m; } catch (e) { console.warn(e); }
+  snowInit();
+  window.addEventListener("hashchange", () => { if (/^#snow=/.test(location.hash)) snowInit(); });
   render();
   if (ghOn()) sync(); else setSync('', '동기화 꺼짐');
 })();
