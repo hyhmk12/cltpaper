@@ -97,6 +97,39 @@ ol.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .dlg h3{font-size:16px;margin:18px 0 8px;border-top:1px solid var(--line);padding-top:14px}
 .dlg.wide{max-width:860px}
 .prl li{padding:6px 0;border-bottom:1px solid var(--line)}
+.brand{cursor:pointer}
+.home{position:relative;margin:-18px -16px 0;padding:34px 16px 60px;min-height:calc(100vh - 60px);background:
+  radial-gradient(900px 420px at 8% -5%,light-dark(rgba(99,132,255,.22),rgba(70,100,220,.25)),transparent 70%),
+  radial-gradient(700px 380px at 95% 10%,light-dark(rgba(56,189,178,.18),rgba(40,150,140,.2)),transparent 70%),
+  radial-gradient(800px 500px at 50% 110%,light-dark(rgba(245,166,90,.16),rgba(180,110,50,.16)),transparent 70%)}
+.home-hd{max-width:1100px;margin:0 auto 22px}
+.home-hi{font-size:14px;color:var(--mute);letter-spacing:.02em}
+.home h1{font-size:34px;margin:2px 0 4px}
+.hgrid{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px}
+.hc{position:relative;display:flex;flex-direction:column;gap:12px;text-align:left;padding:20px 20px 16px;border-radius:20px;cursor:pointer;min-height:200px;
+  background:light-dark(rgba(255,255,255,.55),rgba(30,34,42,.55));border:1px solid light-dark(rgba(255,255,255,.85),rgba(255,255,255,.08));
+  -webkit-backdrop-filter:blur(14px) saturate(140%);backdrop-filter:blur(14px) saturate(140%);
+  box-shadow:0 1px 0 light-dark(rgba(255,255,255,.9),rgba(255,255,255,.05)) inset,0 10px 30px light-dark(rgba(30,50,110,.08),rgba(0,0,0,.35));
+  transition:transform .18s ease,box-shadow .18s ease,background .18s ease;animation:hcIn .35s ease both;animation-delay:calc(var(--i) * 45ms)}
+.hc:hover,.hc:focus-visible{transform:translateY(-3px);background:light-dark(rgba(255,255,255,.72),rgba(36,41,51,.7));box-shadow:0 1px 0 rgba(255,255,255,.9) inset,0 16px 40px light-dark(rgba(30,50,110,.14),rgba(0,0,0,.45));outline:none}
+@keyframes hcIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.hc-top{display:flex;align-items:flex-start;gap:10px}
+.hc-name{font-size:20px;font-weight:800;line-height:1.3;flex:1;word-break:keep-all}
+.hc-go{font-size:20px;color:var(--brand);opacity:.5;transition:transform .18s,opacity .18s}
+.hc:hover .hc-go{opacity:1;transform:translateX(3px)}
+.hc-desc{font-size:14px;color:var(--mute);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hc-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.hc-stats div{background:light-dark(rgba(255,255,255,.6),rgba(255,255,255,.04));border-radius:12px;padding:8px 10px}
+.hc-stats b{display:block;font-size:20px;line-height:1.2}.hc-stats span{font-size:12px;color:var(--mute)}
+.hc-subs{display:flex;flex-wrap:wrap;gap:5px}
+.hc-subs span{font-size:12px;padding:2px 8px;border-radius:999px;background:light-dark(rgba(40,70,160,.08),rgba(140,170,255,.12));color:light-dark(#2a3f86,#b9c8ff);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hc-foot{display:flex;align-items:center;gap:8px;margin-top:auto}
+.hc-ref{border-radius:999px;font-size:13px;min-height:32px;padding:4px 12px;background:light-dark(rgba(255,255,255,.8),rgba(255,255,255,.06));border-color:light-dark(rgba(30,50,110,.15),rgba(255,255,255,.12))}
+.hc-ref:hover{background:var(--brandBg);border-color:var(--brand);color:var(--brand)}
+.hc-add{align-items:center;justify-content:center;font-size:15px;color:var(--mute);border-style:dashed;border-width:1.5px;border-color:light-dark(rgba(30,50,110,.2),rgba(255,255,255,.15));font-weight:600}
+.hc-add span{font-size:30px;font-weight:300;line-height:1}
+@media(max-width:600px){.home{padding:22px 16px 40px}.home h1{font-size:26px}.hgrid{grid-template-columns:1fr;gap:12px}.hc{min-height:0}}
+@media(prefers-reduced-motion:reduce){.hc{animation:none;transition:none}}
 .tag.retr,.warn.retr{color:#b91c1c;border-color:#b91c1c;font-weight:700}.tag.retr{background:light-dark(#fee2e2,#4a1414)}
 .warn.retr{background:light-dark(#fee2e2,#3a1212);border-left:3px solid #b91c1c;padding:6px 10px;border-radius:6px}
 .snowtag{color:#fff;font-weight:700;white-space:nowrap;align-self:center}
@@ -1040,10 +1073,12 @@ function render() {
   if (ensureGroups()) commit({ quiet: true });
   const gs = groups();
   if (!curGroup()) { UI.gid = gs[0]?.id || null; UI.pid = null; }
+  $('.brand').onclick = () => { UI.home = true; render(); window.scrollTo(0, 0); };
   if (UI.pid && !curProj()) UI.pid = null;
-  $('#nav').innerHTML = gs.map(g => `<button data-act="group" data-id="${esc(g.id)}" class="${g.id === UI.gid ? 'on' : ''}">${esc(g.name || '이름 없음')}</button>`).join('') + `<button data-act="newGroup">+ 큰 프로젝트</button>`;
+  $("#nav").innerHTML = (gs.length ? `<button data-act="home" class="${UI.home ? "on" : ""}" aria-label="홈">🏠 홈</button>` : "") + gs.map(g => `<button data-act="group" data-id="${esc(g.id)}" class="${!UI.home && g.id === UI.gid ? "on" : ""}">${esc(g.name || '이름 없음')}</button>`).join('') + `<button data-act="newGroup">+ 큰 프로젝트</button>`;
   const g = curGroup();
   if (!g) { $('#main').innerHTML = welcome(); saveUI(); return; }
+  if (UI.home) { $('#main').innerHTML = homeView(); saveUI(); return; }
   const subs = subsOf(g.id), p = curProj();
   const TABS = p ? [['papers', '논문'], ['refs', '레퍼런스'], ['setup', '검색 설정']] : [['papers', '논문 (전체)'], ['refs', '레퍼런스 (전체)'], ['about', '큰 프로젝트 정보']];
   if (!TABS.some(t => t[0] === UI.tab)) UI.tab = 'papers';
@@ -1069,6 +1104,28 @@ function render() {
   if (UI.tab === 'setup' && p) setTimeout(previewCount, 0);
 }
 
+/* ============ 홈: 큰 프로젝트 바로가기 ============ */
+function homeView() {
+  const gs = groups();
+  const hr = new Date().getHours(), hi = hr < 6 ? '늦은 시간까지 수고 많아요' : hr < 12 ? '좋은 아침이에요' : hr < 18 ? '오늘도 좋은 오후예요' : '오늘 하루도 수고했어요';
+  const cards = gs.map((g, i) => {
+    const subs = subsOf(g.id), ps = subs.flatMap(s => papersOf(s.id)), es = entries(ps);
+    const nRef = es.filter(e => e.starred).length, nUn = es.filter(e => !e.read && e.label !== 0 && passStrict(e, g.strict || 'balanced')).length;
+    const nRetr = es.filter(e => e.starred && e.retr).length;
+    const last = subs.map(s => s.lastRun).filter(Boolean).sort().pop();
+    return `<div class="hc" style="--i:${i}" data-act="group" data-id="${esc(g.id)}" role="button" tabindex="0" aria-label="${esc(g.name)} 열기">
+      <div class="hc-top"><div class="hc-name">${esc(g.name || '이름 없음')}</div><span class="hc-go" aria-hidden="true">→</span></div>
+      ${g.description ? `<div class="hc-desc">${esc(g.description)}</div>` : ''}
+      <div class="hc-stats"><div><b>${es.length}</b><span>논문</span></div><div><b>${nRef}</b><span>레퍼런스</span></div><div><b>${nUn}</b><span>안 읽은 추천</span></div></div>
+      <div class="hc-subs">${subs.slice(0, 4).map(s => `<span>${esc(s.name)}</span>`).join('')}${subs.length > 4 ? `<span>+${subs.length - 4}</span>` : ''}${subs.length ? '' : '<span class="mute">세부 프로젝트 없음</span>'}</div>
+      <div class="hc-foot"><button class="hc-ref" data-act="homeRefs" data-id="${esc(g.id)}">📚 레퍼런스 ${nRef}편</button>${nRetr ? `<span class="tag retr">⚠ 철회 ${nRetr}</span>` : ''}<span class="grow"></span><span class="small mute">${last ? '마지막 수집 ' + esc(last.slice(5).replace('-', '/')) : '아직 수집 안 함'}</span></div>
+    </div>`;
+  }).join('');
+  return `<div class="home">
+    <div class="home-hd"><div><div class="home-hi">${hi}</div><h1>내 연구</h1><div class="mute small">큰 프로젝트 ${gs.length}개 · 논문 ${new Set(gs.flatMap(g => subsOf(g.id).flatMap(s => papersOf(s.id))).map(ident)).size}편</div></div></div>
+    <div class="hgrid">${cards}<button class="hc hc-add" data-act="newGroup" style="--i:${gs.length}"><span>＋</span>새 큰 프로젝트</button></div>
+  </div>`;
+}
 function welcome() {
   return `<div class="empty"><h1>논문 모으기를 시작해요</h1>
   <p class="mute">큰 프로젝트(예: 학위논문) 안에 주제별 세부 프로젝트를 만들면, PubMed·OpenAlex·Europe PMC에서 새 논문을 모아 오고<br>내가 ⭐·관련·무관으로 고른 것을 학습해 점수를 매겨요.</p>
@@ -1490,7 +1547,9 @@ document.addEventListener('click', async e => {
   const act = el.dataset.act, id = el.dataset.id, p = curProj(), g = curGroup();
   if (el.type === 'checkbox' && act !== 'useRef' && act !== 'src') return;
   switch (act) {
-    case 'group': UI.gid = id; UI.pid = null; UI.tab = 'papers'; UI.shown = 30; UI.open = null; UI.refSub = ''; render(); window.scrollTo(0, 0); break;
+    case 'home': UI.home = true; render(); window.scrollTo(0, 0); break;
+    case 'homeRefs': UI.home = false; UI.gid = id; UI.pid = null; UI.tab = 'refs'; UI.refSub = ''; render(); window.scrollTo(0, 0); break;
+    case 'group': UI.home = false; UI.gid = id; UI.pid = null; UI.tab = 'papers'; UI.shown = 30; UI.open = null; UI.refSub = ''; render(); window.scrollTo(0, 0); break;
     case 'sub': $('#modal').hidden = true; UI.pid = id || null; UI.shown = 30; UI.open = null; if (UI.tab === 'about' || (!id && UI.tab === 'setup')) UI.tab = 'papers'; render(); break;
     case 'gotoSetup': UI.pid = id; UI.tab = 'setup'; render(); window.scrollTo(0, 0); break;
     case 'tab': UI.tab = id; render(); break;
@@ -1498,7 +1557,7 @@ document.addEventListener('click', async e => {
     case 'more': UI.shown += 30; render(); break;
     case 'strict': { const c = p || g; if (c) { c.strict = id; touch(c); UI.shown = 30; if (UI.filter !== 'rec' && UI.filter !== 'unread') UI.filter = 'rec'; commit(); } break; }
     case 'refSub': UI.refSub = id; render(); break;
-    case 'newGroup': case 'newGroupM': { const ng = newGroup(); UI.gid = ng.id; UI.pid = null; UI.tab = 'about'; commit(); if (act === 'newGroupM') openManager(); else setTimeout(() => { const i = $('#g_name'); if (i) { i.focus(); i.select(); } }, 30); break; }
+    case 'newGroup': case 'newGroupM': { const ng = newGroup(); UI.home = false; UI.gid = ng.id; UI.pid = null; UI.tab = 'about'; commit(); if (act === 'newGroupM') openManager(); else setTimeout(() => { const i = $('#g_name'); if (i) { i.focus(); i.select(); } }, 30); break; }
     case 'newSub': case 'newSubIn': { const gid = act === 'newSubIn' ? id : UI.gid; if (!gid) break; const np = newSub(gid); $('#modal').hidden = true; UI.gid = gid; UI.pid = np.id; UI.tab = 'setup'; commit(); setTimeout(() => { const i = $('#f_name'); if (i) { i.focus(); i.select(); } }, 30); break; }
     case 'manage': openManager(); break;
     case 'gMove': reorder(groups(), id, +el.dataset.v); commit(); openManager(); break;
@@ -1702,6 +1761,7 @@ $('#manBtn').addEventListener('click', openManager);
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') $('#modal').hidden = true; });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') $('#modal').hidden = true;
+  if (e.key === 'Enter' && e.target.classList?.contains('hc')) { e.target.click(); return; }
   if (e.target.dataset?.note && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); document.querySelector(`[data-act="noteSave"][data-id="${CSS.escape(e.target.dataset.note)}"]`)?.click(); return; }
   if (e.target.dataset?.note && e.key === 'Escape') { UI.noteEdit = null; render(); return; }
   if (e.key === 'Escape' && e.target.dataset?.newtag) { UI.tagOpen = null; render(); return; }
@@ -1976,7 +2036,7 @@ function snowMoveOne(x) {
 /* ============ 시작 ============ */
 (async () => {
   try { const d = await idb.get('db'); if (d && d.projects) DB = d; DB.groups = DB.groups || {}; const m = await idb.get('meta'); if (m) META = m; } catch (e) { console.warn(e); }
-  snowInit();
+  if (!snowInit()) UI.home = true;
   window.addEventListener("hashchange", () => { if (/^#snow=/.test(location.hash)) snowInit(); });
   render();
   if (ghOn()) sync(); else setSync('', '동기화 꺼짐');
