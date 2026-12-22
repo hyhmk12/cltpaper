@@ -1257,13 +1257,41 @@ function srFilt(key) {
   return SRF.find(x => x[0] === key) || SRF[0];
 }
 const srReview = () => /^(aix:|aii$)/.test(UI.srF || '');
+/* SR 선별 기준 창 — 수집 설정과 분리: 이미 가져온 논문을 무엇으로 거를지 */
+function openCrit() {
+  const p = curProj(); if (!p) return;
+  const s = p.spec || {}, m = $('#modal');
+  const nAi = papersOf(p.id).filter(x => x.label == null && x.aiScreen).length;
+  m.innerHTML = `<div class="dlg wide" role="dialog" aria-label="선별 기준"><h2>📋 선별 기준 <span class="small mute">${esc(p.name)}</span></h2>
+    <div class="small mute" style="margin-bottom:10px">이미 수집한 논문 중 무엇을 뺄지 정해요. "🤖 AI 1차 선별"이 이 기준으로 초록을 읽고, 맞지 않는 논문을 사유별로 묶어 <b>제외 제안</b>해요. 최종 확정은 직접 해요.</div>
+    <div class="form">
+      <label>연구 설명 <span>무엇을 보는 연구인지 한두 문장. 주제가 맞는지 판단할 때 써요</span><textarea id="c_description" rows="2" placeholder="예: 한국 청소년의 우울·불안과 흡연의 관련성">${esc(p.description || '')}</textarea></label>
+      <div><b class="small">항목별 기준</b> <span class="small mute">— 비워 두거나 "상관없음"이면 따지지 않아요. <b>반드시</b>를 고르면 다른 논문은 "제외 제안 · 대상 다름"처럼 사유별로 묶여요.</span>
+      <div class="spec" style="margin-top:6px">${SPEC_ITEMS.map(([k, l, ph]) => `<div class="sl">${l}</div><input id="c_spec_${k}_text" value="${esc(s[k]?.text || '')}" placeholder="${esc(ph)}" aria-label="${l} 기준"><select id="c_spec_${k}_mode" aria-label="${l} 기준 강도">${[['', '상관없음'], ['prefer', '참고만'], ['must', '반드시 (아니면 제외)']].map(([o, ol]) => `<option value="${o}" ${(s[k]?.mode || '') === o ? 'selected' : ''}>${ol}</option>`).join('')}</select>`).join('')}</div></div>
+      <label>그 밖의 포함·제외 기준 (선택) <span>항목에 안 맞는 기준을 문장으로 (예: 리뷰·사설·학회 초록은 제외. 한국 외 국가 자료는 제외.)</span><textarea id="c_criteria" rows="2">${esc(p.criteria || '')}</textarea></label>
+      ${nAi ? `<label class="src"><input type="checkbox" id="c_reset" checked>아직 확정하지 않은 논문 ${nAi}편의 AI 제안을 지우고, 새 기준으로 다시 선별할 수 있게 하기</label>` : ''}
+    </div>
+    <div class="bar" style="margin-top:12px"><span class="grow"></span><button data-act="closeModal">취소</button><button class="pri" data-act="critSave">저장</button></div></div>`;
+  m.hidden = false;
+}
+function critSave() {
+  const p = curProj(); if (!p) return;
+  const v = id => String($('#' + id)?.value || '').trim();
+  const spec = Object.fromEntries(SPEC_ITEMS.map(([k]) => [k, { text: v(`c_spec_${k}_text`), mode: v(`c_spec_${k}_mode`) }]));
+  const ch = JSON.stringify(spec) !== JSON.stringify(Object.fromEntries(SPEC_ITEMS.map(([k]) => [k, { text: p.spec?.[k]?.text || '', mode: p.spec?.[k]?.mode || '' }]))) || v('c_criteria') !== (p.criteria || '') || v('c_description') !== (p.description || '');
+  let n = 0;
+  if ($('#c_reset')?.checked) for (const x of papersOf(p.id)) if (x.label == null && x.aiScreen) { delete x.aiScreen; touch(x); n++; }
+  if (ch) { (p.history = p.history || []).push({ at: new Date().toISOString(), query: p.query || '', note: '선별 기준 변경' }); p.spec = spec; p.criteria = v('c_criteria'); p.description = v('c_description'); touch(p); }
+  $('#modal').hidden = true; commit();
+  toast(ch ? `선별 기준을 저장했어요${n ? ` · AI 제안 ${n}편을 지웠어요. "🤖 AI 1차 선별"로 다시 받아 보세요` : ''}` : '바뀐 것이 없어요', 5000);
+}
 function srCritLine() {
   const p = curProj(); if (!p || !isSR(p)) return '';
   const s = p.spec || {};
   const items = SPEC_ITEMS.filter(([k]) => String(s[k]?.text || '').trim()).map(([k, l]) => `${l} = ${esc(s[k].text)}${s[k].mode === 'must' ? ' <b>(반드시)</b>' : ''}`);
   if (p.criteria) items.push(esc(p.criteria));
-  return items.length ? `<div class="small" style="margin-bottom:6px"><span class="mute">선별 기준:</span> ${items.join(' · ')} <button class="ghost small" data-act="gotoSetup" data-id="${esc(p.id)}">✎ 수정</button></div>`
-    : `<div class="warn small" style="margin:0 0 6px">포함·제외 기준이 아직 없어요. AI가 연구 설명만 보고 판단해요. 예: 연구 대상 "청소년(10~19세)" + 반드시 → 청소년이 아닌 논문을 "대상 다름"으로 묶어 제안해요. <button class="small" data-act="gotoSetup" data-id="${esc(p.id)}">기준 정하기</button></div>`;
+  return items.length ? `<div class="small" style="margin-bottom:6px"><span class="mute">선별 기준:</span> ${items.join(' · ')} <button class="small" data-act="critOpen">📋 선별 기준 수정</button></div>`
+    : `<div class="warn small" style="margin:0 0 6px">포함·제외 기준이 아직 없어요. AI가 연구 설명만 보고 판단해요. 예: 연구 대상 "청소년(10~19세)" + 반드시 → 청소년이 아닌 논문을 "대상 다름"으로 묶어 제안해요. <button class="small" data-act="critOpen">📋 선별 기준 정하기</button></div>`;
 }
 function srSuggest(base) {
   const sc = base.filter(e => e.label == null).map(scrOf).filter(Boolean);
@@ -1690,13 +1718,13 @@ function setupView(p) {
     <div class="preview">${direct ? `<div class="small mute">PubMed 결과 수${yrPm({ yearFrom: d.f.yearFrom ?? p.yearFrom, yearTo: d.f.yearTo ?? p.yearTo }) ? " (출판 연도 조건 포함)" : ""}</div>` : `<div class="small mute">이렇게 검색해요 (PubMed)</div>`}<code id="qPreview" ${direct ? "hidden" : ""}>${esc(d.q || '개념을 입력하면 여기에 검색식이 만들어져요')}</code><div id="cnt" class="small"></div><div id="koWarn" class="warn">${ko ? KO_WARN : ''}</div></div>
   </div>
   <div class="panel form">
-    ${srD ? `<div><b>${direct ? "②" : "③"} 포함·제외 기준</b> <span class="small mute">— 검색으로 가져온 논문 중 무엇을 뺄지 정해요. 논문 탭의 "🤖 AI 1차 선별"이 이 기준으로 초록을 읽고, 맞지 않는 논문을 사유별로 묶어 "제외 제안"해요. 최종 확정은 직접 해요.</span></div>
+    ${srD ? `<div class="info small" style="margin:0">📋 <b>포함·제외 기준</b>(예: 대상이 청소년이 아니면 제외)은 이미 수집한 논문을 거르는 단계라서 <b>논문 탭 → 📋 선별 기준</b>에서 정해요. 여기는 수집 설정만 있어요. <button class="small" data-act="critOpen">선별 기준 열기</button></div>` : `${srD ? `<div><b>${direct ? "②" : "③"} 포함·제외 기준</b> <span class="small mute">— 검색으로 가져온 논문 중 무엇을 뺄지 정해요. 논문 탭의 "🤖 AI 1차 선별"이 이 기준으로 초록을 읽고, 맞지 않는 논문을 사유별로 묶어 "제외 제안"해요. 최종 확정은 직접 해요.</span></div>
     <div class="info small" style="margin:0">예) <b>연구 대상</b>에 "청소년 (10~19세)"을 쓰고 <b>반드시 (아니면 제외)</b>를 고르면 → 성인·노인 대상 논문은 <b>"제외 제안 · 대상 다름"</b>으로 묶여요. 그 묶음을 훑어보고 한 번에 제외 확정하면 끝.</div>
     ${direct ? `<label>연구 설명 <span>무엇을 보는 연구인지 한두 문장. AI가 주제가 맞는지 판단할 때 써요</span><textarea id="f_description" rows="2" placeholder="예: 한국 청소년의 우울·불안과 흡연의 관련성">${fv('description', p.description)}</textarea></label>` : ''}` : ''}
     <div>${srD ? '' : '<b>④ 항목별 조건 (선택)</b> <span class="small mute">비워 두거나 "상관없음"이면 AI가 그 항목은 따지지 않아요. "반드시"면 조건과 다른 논문의 AI 점수를 30점 이하로 낮춰요.</span>'}
     <div class="spec">${SPEC_ITEMS.map(([k, l, ph]) => { const v = (p.spec || {})[k] || {}, m = d.f['spec_' + k + '_mode'] ?? v.mode ?? ''; return `<div class="sl">${l}</div><input id="f_spec_${k}_text" value="${fv('spec_' + k + '_text', v.text || '')}" placeholder="${esc(ph)}" aria-label="${l} 조건"><select id="f_spec_${k}_mode" aria-label="${l} 조건 강도">${SPEC_MODES.map(([o, ol]) => `<option value="${o}" ${m === o ? 'selected' : ''}>${srD ? ({ '': '상관없음', prefer: '참고만', must: '반드시 (아니면 제외)' })[o] : ol}</option>`).join('')}</select>`; }).join('')}</div>
     <div class="small mute" style="margin-top:4px">${srD ? '비워 두거나 "상관없음"이면 그 항목은 따지지 않아요. 기준을 바꾼 뒤에는 아직 확정 안 한 논문만 다시 선별하면 돼요.' : '검색 단계에서부터 거르려면(예: KYRBS만) ② 검색 개념에도 넣으세요. 조건을 바꾼 뒤 이미 분석한 논문은 "AI 다시 분석"을 눌러야 반영돼요.'}</div></div>
-    <label>${srD ? '그 밖의 포함·제외 기준 (선택) <span>항목에 안 맞는 기준을 문장으로 (예: 리뷰·사설·학회 초록은 제외. 한국 외 국가 자료는 제외.)</span>' : '③ 판단 기준 (선택) <span>AI 분석이 이 기준으로 점수를 매겨요 (예: 흡연이 보조 변수로만 쓰이면 낮게)</span>'}<textarea id="f_criteria" rows="2">${fv('criteria', p.criteria)}</textarea></label>
+    <label>${srD ? '그 밖의 포함·제외 기준 (선택) <span>항목에 안 맞는 기준을 문장으로 (예: 리뷰·사설·학회 초록은 제외. 한국 외 국가 자료는 제외.)</span>' : '③ 판단 기준 (선택) <span>AI 분석이 이 기준으로 점수를 매겨요 (예: 흡연이 보조 변수로만 쓰이면 낮게)</span>'}<textarea id="f_criteria" rows="2">${fv('criteria', p.criteria)}</textarea></label>`}
     <details><summary>고급 설정</summary><div class="form" style="margin-top:10px">
       ${direct ? '' : `<label>PubMed 검색식 직접 편집 <span>여기를 고치면 개념 칸 대신 이 검색식을 써요</span><textarea id="f_query" rows="4">${esc(d.q)}</textarea></label>`}
       <label>OpenAlex · Europe PMC · Google Scholar 검색식<textarea id="f_textQuery" rows="3" placeholder="${esc(toText(d.q))}">${esc(d.tq)}</textarea></label>
@@ -1723,6 +1751,10 @@ function saveSetup(p) {
     strict: g('strict') || p.strict || 'balanced', concepts: d.manual ? null : draftConcepts(), gid: g('gid') || p.gid };
   f.qDirect = (f.purpose === 'sr') && !!(d.direct ?? (d.manual || !p.query));
   f.spec = Object.fromEntries(SPEC_ITEMS.map(([k]) => [k, { text: String(g('spec_' + k + '_text') || '').trim(), mode: String(g('spec_' + k + '_mode') || '') }]));
+  // SR: 선별 기준은 논문 탭의 "선별 기준" 창에서 고쳐요 — 이 화면에 칸이 없으면 기존 값을 그대로 둬요
+  if (d.f.criteria === undefined && !$('#f_criteria')) f.criteria = p.criteria || '';
+  if (d.f.description === undefined && !$('#f_description')) f.description = p.description || '';
+  if (!$('#f_spec_population_text') && !SPEC_ITEMS.some(([k]) => d.f['spec_' + k + '_text'] !== undefined || d.f['spec_' + k + '_mode'] !== undefined)) f.spec = Object.fromEntries(SPEC_ITEMS.map(([k]) => [k, { text: p.spec?.[k]?.text || '', mode: p.spec?.[k]?.mode || '' }]));
   if (JSON.stringify(f.spec) !== JSON.stringify(Object.fromEntries(SPEC_ITEMS.map(([k]) => [k, { text: p.spec?.[k]?.text || '', mode: p.spec?.[k]?.mode || '' }])))) (p.history = p.history || []).push({ at: new Date().toISOString(), query: p.query || '', note: '항목별 조건 변경' });
   const changed = ['description', 'criteria', 'query', 'textQuery'].some(k => (p[k] || '') !== f[k]);
   if (changed) (p.history = p.history || []).push({ at: new Date().toISOString(), keywords: f.keywords, description: f.description, criteria: f.criteria, query: f.query, textQuery: f.textQuery, note: f.query !== (p.query || '') ? '검색식 변경' : '설명·기준 변경' });
@@ -1882,6 +1914,8 @@ document.addEventListener('click', async e => {
       commit(); toast(`${n}편을 되돌렸어요`); break;
     }
     case 'srScreen': srScreen(); break;
+    case 'critOpen': if (UI.tab === 'setup') { UI.tab = 'papers'; render(); } openCrit(); break;
+    case 'critSave': critSave(); break;
     case 'srConfirm': {
       const ex = (UI.srF || '').startsWith('aix:'), r = ex ? UI.srF.slice(4) : '';
       const go = lastList.filter(e => e.label == null && !skipSet.has(e.x.key));
