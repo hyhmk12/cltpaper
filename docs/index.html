@@ -116,6 +116,7 @@ ol.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .pbox div{color:var(--mute);margin-top:3px}.pbox.side{border-style:dashed}.pbox.other{border-color:var(--mute)}.pbox.inc{border-color:var(--ok);background:var(--okBg)}
 .parr{font-size:20px;color:var(--mute)}.pdown{font-size:20px;color:var(--mute);padding-left:110px;line-height:1}
 .exr{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding:8px;border:1px dashed var(--bad);border-radius:8px}
+.exr.pick{border-style:solid;background:var(--badBg)}.exr.pick kbd{font-size:11px;padding:0 4px;border:1px solid var(--line);border-radius:4px;margin-right:2px;background:var(--card)}
 .exr .chip{font-size:13px;min-height:30px}
 .modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:6px}
 .mode{display:grid!important;grid-template-columns:auto 1fr;gap:2px 8px;align-items:center;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;background:var(--card)}
@@ -1480,7 +1481,7 @@ function card(e) {
       <div class="acts">
         <button class="b-star ${e.starred ? 'on' : ''}" data-act="star" data-id="${k}">${e.starred ? '⭐ 레퍼런스' : '☆ 레퍼런스'}</button>
         <button class="b-ok ${e.label === 1 ? 'on' : ''}" data-act="label" data-v="1" data-id="${k}">${srC ? "✓ 포함" : "관련"}</button>
-        <button class="b-bad ${e.label === 0 ? 'on' : ''}" data-act="label" data-v="0" data-id="${k}">${srC ? "✕ 제외" : "무관"}</button>
+        <button class="b-bad ${e.label === 0 || UI.exPick === x.key ? "on" : ""}" data-act="label" data-v="0" data-id="${k}">${srC ? "✕ 제외" : "무관"}</button>
         <button class="${UI.tagOpen === x.key ? 'on' : ''}" data-act="tagOpen" data-id="${k}" title="내 라벨 붙이기">🏷 라벨</button>
         ${UI.noteEdit === x.key ? '' : `<button data-act="noteEdit" data-id="${k}">${note ? '✏️ 메모 수정' : '📝 메모'}</button>`}
         <button data-act="open" data-id="${k}">${open ? '접기' : '초록 보기'}</button>
@@ -1488,6 +1489,7 @@ function card(e) {
         <a href="#snow=${encodeURIComponent(x.oaid || ident(x))}&to=${encodeURIComponent(x.pid)}" target="_blank" rel="noopener" title="새 탭에서 이 논문의 참고문헌·인용 논문 보기">🔗 참고·인용 논문</a>
         ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${x.pmid ? 'PubMed' : 'DOI'} ↗</a>` : ''}
       </div>
+      ${srC && UI.exPick === x.key ? `<div class="exr pick"><span class="small"><b>제외 사유</b> <span class="mute">숫자 키로도 골라요 · Enter 사유 없이 · Esc 취소</span></span>${EX_REASONS.map((r, i) => `<button class="chip" data-act="exPick" data-id="${k}" data-v="${esc(r)}"><kbd>${(i + 1) % 10}</kbd> ${esc(r)}</button>`).join('')}<button class="chip" data-act="exPick" data-id="${k}" data-v="">사유 없이 제외</button><button class="chip" data-act="exPick" data-id="${k}" data-v="__cancel">취소</button></div>` : ''}
       ${srC && e.label === 0 && (!xr || UI.exEdit === x.key) ? `<div class="exr"><span class="small mute">제외 사유</span>${EX_REASONS.map(r => `<button class="chip ${xr === r ? "on" : ""}" data-act="exReason" data-id="${k}" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}
       ${UI.tagOpen === x.key ? `<div class="tagpick">${tagCounts(allPapers()).map(([t]) => `<button class="chip ut ${e.tags.includes(t) ? 'on' : ''}" data-act="tagToggle" data-id="${k}" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<input data-newtag="${k}" placeholder="새 라벨: 글자나 이모지 입력 후 Enter (예: 🔥, 방법론 참고, 서론)" aria-label="새 라벨"></div>` : ''}
       ${open ? `<div class="det">
@@ -1898,7 +1900,7 @@ document.addEventListener('click', async e => {
       if (on && refMissing(cs[0]).length && cs[0].pmid) fillMeta(cs);
       break;
     }
-    case 'label': { const cs = copiesOf(id); if (!cs.length) break; const v = +el.dataset.v, nv = cs.every(c => c.label === v) ? null : v; cs.forEach(c => { c.label = nv; c.read = true; touch(c); }); commit(); break; }
+    case 'label': { const cs = copiesOf(id); if (!cs.length) break; const v = +el.dataset.v, nv = cs.every(c => c.label === v) ? null : v; if (nv === 0 && cs.some(c => isSR(DB.projects[c.pid]))) { UI.exPick = UI.exPick === id ? null : id; UI.curKey = id; render(); break; } UI.exPick = null; cs.forEach(c => { c.label = nv; c.read = true; touch(c); }); commit(); break; }
     case 'fill': { const cs = copiesOf(id); if (cs.length) { await fillMeta(cs); toast('채웠어요'); } break; }
     case 'ai': {
       const cs = copiesOf(id); if (!cs.length) break;
@@ -1939,6 +1941,7 @@ document.addEventListener('click', async e => {
     case 'srF': UI.srF = id; UI.tagF = ''; skipSet.clear(); UI.shown = 30; render(); break;
     case 'exReason': { const cs = copiesOf(id); if (!cs.length) break; const v = el.dataset.v, cur = cs.map(c => c.exReason).find(Boolean); cs.forEach(c => { c.exReason = cur === v ? '' : v; touch(c); }); UI.exEdit = null; commit(); break; }
     case 'exEdit': UI.exEdit = UI.exEdit === id ? null : id; render(); break;
+    case 'exPick': { const cs = copiesOf(id); UI.exPick = null; if (!cs.length || el.dataset.v === '__cancel') { render(); break; } cs.forEach(c => { c.label = 0; c.exReason = el.dataset.v; c.read = true; touch(c); }); commit(); toast(`제외했어요${el.dataset.v ? ' (사유: ' + el.dataset.v + ')' : ''}`); break; }
     case 'aiStop': if (aiRun) { aiRun.stop = true; aiRun.msg = '멈추는 중… (지금 분석 중인 논문까지)'; render(); } break;
     case 'aiBatch': {
       if (el.dataset.v === 'sr') { srAiBatch(); break; }
@@ -2095,6 +2098,11 @@ $('#setBtn').addEventListener('click', openSettings);
 $('#manBtn').addEventListener('click', openManager);
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') $('#modal').hidden = true; });
 document.addEventListener('keydown', e => {
+  if (UI.exPick && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && $('#modal').hidden) {
+    const row = document.querySelector('.exr.pick'), n = /^[0-9]$/.test(e.key) ? (+e.key || 10) : 0;
+    const b = row && (n ? row.querySelectorAll('[data-act="exPick"]')[n - 1] : e.key === 'Enter' ? row.querySelector('[data-v=""]') : e.key === 'Escape' ? row.querySelector('[data-v="__cancel"]') : null);
+    if (b && (!n || n <= EX_REASONS.length)) { e.preventDefault(); b.click(); return; }
+  }
   if (e.key === 'Escape') $('#modal').hidden = true;
   if (e.key === 'Enter' && e.target.classList?.contains('hc')) { e.target.click(); return; }
   if (e.target.dataset?.note && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); document.querySelector(`[data-act="noteSave"][data-id="${CSS.escape(e.target.dataset.note)}"]`)?.click(); return; }
