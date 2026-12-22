@@ -105,6 +105,15 @@ ol.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .card.inc{border-left:4px solid var(--ok)}
 .aisug{margin-top:6px;font-size:13.5px;padding:5px 10px;border-radius:6px;background:light-dark(#f1f3f7,#22272f);border-left:3px solid var(--mute)}
 .aisug.ok{border-left-color:var(--ok);background:var(--okBg)}.aisug.no{border-left-color:var(--bad);background:var(--badBg)}
+.aisum{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.chip.sx{border-color:color-mix(in srgb,var(--bad) 45%,transparent);color:var(--bad)}.chip.sx.on{background:var(--bad);color:#fff}
+.chip.si{border-color:color-mix(in srgb,var(--ok) 45%,transparent);color:var(--ok)}.chip.si.on{background:var(--ok);color:#fff}
+.cfmbar{position:sticky;top:6px;z-index:5;border:2px solid var(--brand);box-shadow:0 4px 14px rgba(0,0,0,.12)}
+.cfm{display:inline-flex;gap:4px;align-items:center;margin-left:10px;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+.prisma{display:flex;flex-direction:column;gap:6px}.pst{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin-top:4px}
+.prow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.pbox{flex:1 1 230px;max-width:340px;border:1.5px solid var(--ink);border-radius:6px;padding:8px 10px;font-size:13.5px;line-height:1.5;background:var(--bg)}
+.pbox div{color:var(--mute);margin-top:3px}.pbox.side{border-style:dashed}.pbox.other{border-color:var(--mute)}.pbox.inc{border-color:var(--ok);background:var(--okBg)}
+.parr{font-size:20px;color:var(--mute)}.pdown{font-size:20px;color:var(--mute);padding-left:110px;line-height:1}
 .exr{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding:8px;border:1px dashed var(--bad);border-radius:8px}
 .exr .chip{font-size:13px;min-height:30px}
 .modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:6px}
@@ -1155,6 +1164,149 @@ function srPanel(base) {
   </div>
   <div class="bar"><div class="chips scroll">${SRF.map(([k, l, fn]) => `<button class="chip ${!UI.tagF && (UI.srF || 'todo') === k ? 'on' : ''}" data-act="srF" data-id="${k}">${l} ${base.filter(fn).length}</button>`).join('')}</div></div>`;
 }
+/* ============ SR: AI 1차 선별 (10편씩 묶어서) → 사유별로 사람이 확인·확정 ============ */
+const SCREEN_SCHEMA = { type: 'OBJECT', properties: { results: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+  n: { type: 'INTEGER', description: 'paper number in the list' },
+  decision: { type: 'STRING', enum: ['include', 'exclude', 'unsure'] },
+  reason: { type: 'STRING', enum: [...EX_REASONS, 'none'] },
+  why: { type: 'STRING', description: 'Korean, one short sentence based on the abstract' } }, required: ['n', 'decision', 'reason', 'why'] } } }, required: ['results'] };
+const scrOf = e => e.copies.map(c => c.aiScreen).find(Boolean);
+let skipSet = new Set();
+function screenCriteria(p) {
+  const s = p.spec || {};
+  const L = SPEC_ITEMS.map(([k, l]) => { const v = s[k] || {}, t = String(v.text || '').trim(); return t ? `- ${l}${v.mode === 'must' ? ' [반드시]' : v.mode === 'prefer' ? ' [가능하면]' : ' [참고]'}: ${t}` : ''; }).filter(Boolean);
+  return L.join('\n') || '(항목별 조건 없음 — 연구 설명과 판단 기준으로 판단)';
+}
+async function screenChunk(p, xs) {
+  const r = await gemini(`너는 체계적 문헌고찰(SR)의 제목·초록 1차 선별을 돕는 보조자다. 최종 결정은 연구자가 한다.
+
+[연구]
+${p.name}
+${p.description || ''}
+판단 기준: ${p.criteria || '(없음)'}
+
+[포함 기준]
+${screenCriteria(p)}
+
+규칙:
+- 각 논문을 include(포함 제안) / exclude(제외 제안) / unsure(확인 필요) 중 하나로 판단하라.
+- exclude 는 초록에 기준과 다르다는 분명한 근거가 있을 때만 하라. 정보가 없거나 애매하면 unsure.
+- [반드시] 조건과 분명히 다르면 exclude.
+- exclude 이면 reason 은 다음 중 하나: ${EX_REASONS.join(', ')}. include·unsure 이면 reason 은 none.
+- why 는 한국어 한 문장으로, 초록 내용에 근거해서 써라. 추측하지 마라.
+- 목록의 모든 논문(n = 1 ~ ${xs.length})에 대해 답하라.
+
+[논문 목록]
+${xs.map((x, i) => `#${i + 1}\n제목: ${x.title}\n${(x.pubTypes || []).length ? '유형: ' + x.pubTypes.join(', ') + '\n' : ''}초록: ${String(x.abstract || '(초록 없음)').slice(0, 1800)}`).join('\n\n')}`, SCREEN_SCHEMA);
+  return r.results || [];
+}
+async function srScreen() {
+  if (aiRun || busy) return;
+  const todo = entries(scopePapers()).filter(e => e.label == null && !scrOf(e) && e.copies.some(c => isSR(DB.projects[c.pid])));
+  const N = UI.screenN === 'all' ? todo.length : Math.min(+UI.screenN || 50, todo.length);
+  if (!N) { toast('AI 1차 선별할 미선별 논문이 없어요'); return; }
+  // 같은 세부 프로젝트끼리 10편씩 (기준이 같아야 하니까)
+  const pick = todo.slice(0, N), by = new Map();
+  for (const e of pick) { const pid = e.copies.find(c => isSR(DB.projects[c.pid])).pid; if (!by.has(pid)) by.set(pid, []); by.get(pid).push(e); }
+  const chunks = []; for (const [pid, es] of by) for (let i = 0; i < es.length; i += 10) chunks.push([pid, es.slice(i, i + 10)]);
+  aiRun = { stop: false, msg: '' }; let done = 0;
+  try {
+    for (let i = 0; i < chunks.length && !aiRun.stop; i++) {
+      const [pid, ch] = chunks[i];
+      aiRun.msg = `🤖 AI 1차 선별 중… ${done}/${N}편`; softRender();
+      const noAbs = ch.map(e => e.x).filter(x => !x.abstract && x.pmid);
+      if (noAbs.length) { try { await fillMeta(noAbs); } catch (e) {} }
+      const res = await screenChunk(DB.projects[pid], ch.map(e => e.x));
+      const at = today();
+      for (const r of res) {
+        const e = ch[(+r.n || 0) - 1]; if (!e) continue;
+        const v = { d: ['include', 'exclude', 'unsure'].includes(r.decision) ? r.decision : 'unsure', r: r.decision === 'exclude' && r.reason !== 'none' ? r.reason : '', why: String(r.why || ''), at };
+        e.copies.forEach(c => { c.aiScreen = v; touch(c); }); done++;
+      }
+      commit({ quiet: true }); softRender();
+      if (i < chunks.length - 1 && !aiRun.stop) await sleep(4500);
+    }
+    toast(`${done}편 AI 1차 선별을 마쳤어요. 위의 사유를 눌러 확인한 뒤 확정해 주세요`, 6000);
+  } catch (err) { toast(err.message, 6000); }
+  finally { aiRun = null; commit({ quiet: true }); softRender(); }
+}
+function srFilt(key) {
+  key = key || 'todo';
+  if (key.startsWith('aix:')) { const r = key.slice(4); return [key, '제외 제안 · ' + r, e => e.label == null && scrOf(e)?.d === 'exclude' && (scrOf(e).r || '사유 없음') === r]; }
+  if (key === 'aii') return [key, '포함 제안', e => e.label == null && scrOf(e)?.d === 'include'];
+  if (key === 'aiu') return [key, '확인 필요', e => e.label == null && scrOf(e)?.d === 'unsure'];
+  return SRF.find(x => x[0] === key) || SRF[0];
+}
+const srReview = () => /^(aix:|aii$)/.test(UI.srF || '');
+function srSuggest(base) {
+  const sc = base.filter(e => e.label == null).map(scrOf).filter(Boolean);
+  const notYet = base.filter(e => e.label == null && !scrOf(e)).length;
+  const ex = new Map(); sc.filter(s => s.d === 'exclude').forEach(s => { const r = s.r || '사유 없음'; ex.set(r, (ex.get(r) || 0) + 1); });
+  const nEx = sc.filter(s => s.d === 'exclude').length, nIn = sc.filter(s => s.d === 'include').length, nUn = sc.filter(s => s.d === 'unsure').length;
+  const run = gmOn() ? (aiRun ? `<span class="small">${esc(aiRun.msg || '')}</span><button class="small" data-act="aiStop">■ 멈추기</button>`
+    : notYet ? `<select id="screenN" style="width:auto" aria-label="몇 편">${[['50', '50편'], ['100', '100편'], ['200', '200편'], ['all', `전부 (${notYet}편)`]].map(([v, l]) => `<option value="${v}" ${(UI.screenN || '50') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="small" data-act="srScreen">🤖 AI 1차 선별</button><span class="small mute">아직 안 본 미선별 ${notYet}편 · 10편씩 묶어서 판단해요</span>` : '') : '<span class="small mute">설정에 Gemini 키를 넣으면 AI 1차 선별을 쓸 수 있어요</span>';
+  return `<div class="aisum">
+    <div class="bar" style="margin:0">${run}<span class="grow"></span><button class="small" data-act="prisma">📊 PRISMA 흐름도</button></div>
+    ${sc.length ? `<div style="margin-top:8px"><b class="small">🤖 AI 제안</b> <span class="small mute">— 아직 확정 안 됨. 눌러서 목록을 확인하고, 아닌 논문만 체크 해제한 뒤 확정하세요</span>
+    <div class="chips" style="margin-top:6px">${[...ex].sort((a, b) => b[1] - a[1]).map(([r, c]) => `<button class="chip sx ${UI.srF === 'aix:' + r ? 'on' : ''}" data-act="srF" data-id="aix:${esc(r)}">제외 제안 · ${esc(r)} ${c}</button>`).join('')}
+      ${nIn ? `<button class="chip si ${UI.srF === 'aii' ? 'on' : ''}" data-act="srF" data-id="aii">포함 제안 ${nIn}</button>` : ''}
+      ${nUn ? `<button class="chip ${UI.srF === 'aiu' ? 'on' : ''}" data-act="srF" data-id="aiu">확인 필요 ${nUn}</button>` : ''}</div>
+    <div class="small mute" style="margin-top:4px">제외 제안 ${nEx} · 포함 제안 ${nIn} · 확인 필요 ${nUn}</div></div>` : ''}
+  </div>`;
+}
+function srConfirmBar(list) {
+  if (!srReview()) return '';
+  const ex = UI.srF.startsWith('aix:'), r = ex ? UI.srF.slice(4) : '';
+  const n = list.filter(e => !skipSet.has(e.x.key)).length;
+  return `<div class="panel cfmbar"><div><b>${ex ? `AI 제외 제안 · ${esc(r)}` : 'AI 포함 제안'}</b> ${list.length}편 <span class="small mute">— 제목과 AI 근거를 훑어보고, ${ex ? '제외하면 안 되는' : '포함하면 안 되는'} 논문만 체크를 해제하세요.${skipSet.size ? ` 해제한 ${list.length - n}편은 미선별로 남아요.` : ''}</span></div>
+    <div class="bar" style="margin:8px 0 0"><button class="pri" data-act="srConfirm" ${n ? '' : 'disabled'}>체크한 ${n}편 ${ex ? `제외 확정 (사유: ${esc(r)})` : '포함 확정'}</button><button class="small" data-act="srSkipAll">${skipSet.size ? '모두 다시 체크' : '모두 체크 해제'}</button></div></div>`;
+}
+
+/* ============ PRISMA 2020 흐름도 ============ */
+function prismaCounts() {
+  const es = entries(scopePapers().filter(x => isSR(DB.projects[x.pid])));
+  const DBS = [['PubMed', 'PubMed'], ['OpenAlex', 'OpenAlex'], ['Europe PMC', 'Europe PMC'], ['Crossref', 'Crossref']];
+  const srcOf = e => new Set(e.copies.flatMap(c => c.sources || []));
+  const db = DBS.map(([k, l]) => [l, es.filter(e => srcOf(e).has(k)).length]).filter(([, n]) => n);
+  const fromDb = es.filter(e => DBS.some(([k]) => srcOf(e).has(k)));
+  const hits = db.reduce((a, [, n]) => a + n, 0);
+  const other = es.filter(e => !DBS.some(([k]) => srcOf(e).has(k)));
+  const otherBy = [['참고·인용 (citation searching)', e => srcOf(e).has('참고·인용')], ['직접 추가 (manual)', e => !srcOf(e).has('참고·인용')]].map(([l, f]) => [l, other.filter(f).length]).filter(([, n]) => n);
+  const exc = es.filter(e => e.label === 0), inc = es.filter(e => e.label === 1), todo = es.filter(e => e.label == null);
+  const rs = new Map(); exc.forEach(e => { const r = e.copies.map(c => c.exReason).find(Boolean) || '사유 미입력'; rs.set(r, (rs.get(r) || 0) + 1); });
+  return { db, hits, dup: hits - fromDb.length, other, otherBy, screened: es.length, exc: exc.length, reasons: [...rs].sort((a, b) => b[1] - a[1]), inc: inc.length, todo: todo.length, aiUsed: es.some(e => scrOf(e)) };
+}
+function openPrisma() {
+  const c = prismaCounts(), m = $('#modal');
+  const box = (t, body, cls = '') => `<div class="pbox ${cls}"><b>${t}</b>${body ? `<div>${body}</div>` : ''}</div>`;
+  const txt = [
+    `Identification — Records identified from databases (n = ${c.hits})${c.db.map(([l, n]) => `\n  ${l} (n = ${n})`).join('')}`,
+    `  Duplicate records removed (n = ${c.dup})`,
+    c.other.length ? `Records identified from other methods (n = ${c.other.length})${c.otherBy.map(([l, n]) => `\n  ${l} (n = ${n})`).join('')}` : '',
+    `Screening — Records screened (title/abstract) (n = ${c.screened})`,
+    `  Records excluded (n = ${c.exc})${c.reasons.map(([r, n]) => `\n    ${r} (n = ${n})`).join('')}`,
+    c.todo ? `  Awaiting screening (n = ${c.todo})` : '',
+    `Included — Studies included (n = ${c.inc})`,
+    c.aiUsed ? `\n* Title/abstract screening was assisted by an AI tool (Google Gemini); all exclusions were confirmed by the reviewer.` : ''
+  ].filter(Boolean).join('\n');
+  m.innerHTML = `<div class="dlg wide" role="dialog" aria-label="PRISMA 흐름도"><h2>PRISMA 2020 흐름도 <span class="small mute">SR 세부 프로젝트 기준 · 제목·초록 선별</span></h2>
+    <div class="prisma">
+      <div class="pst">Identification</div>
+      <div class="prow">${box(`Records identified from databases (n = ${c.hits})`, c.db.map(([l, n]) => `${esc(l)} (n = ${n})`).join('<br>'))}<span class="parr">→</span>${box(`Records removed before screening`, `Duplicate records removed (n = ${c.dup})`, 'side')}</div>
+      ${c.other.length ? `<div class="prow">${box(`Records identified from other methods (n = ${c.other.length})`, c.otherBy.map(([l, n]) => `${esc(l)} (n = ${n})`).join('<br>'), 'other')}</div>` : ''}
+      <div class="pdown">↓</div>
+      <div class="pst">Screening</div>
+      <div class="prow">${box(`Records screened (n = ${c.screened})`, 'Title / abstract')}<span class="parr">→</span>${box(`Records excluded (n = ${c.exc})`, c.reasons.map(([r, n]) => `${esc(r)} (n = ${n})`).join('<br>'), 'side')}</div>
+      ${c.todo ? `<div class="small warn" style="margin:6px 0">아직 선별하지 않은 ${c.todo}편이 있어요 (흐름도 숫자가 확정되지 않았어요).</div>` : ''}
+      <div class="pdown">↓</div>
+      <div class="pst">Included</div>
+      <div class="prow">${box(`Studies included in review (n = ${c.inc})`, '', 'inc')}</div>
+    </div>
+    <div class="small mute" style="margin-top:10px">원문(full text) 검토 단계는 아직 따로 기록하지 않아서, "제목·초록 선별 → 포함"으로만 그려요. "검색식에 맞지 않는 논문 정리"로 지운 논문은 숫자에 들어가지 않아요.${c.aiUsed ? ' AI 1차 선별을 썼다면 논문 방법에 그 사실을 적어야 해요 (복사 내용에 문장을 넣어 뒀어요).' : ''}</div>
+    <div class="bar" style="margin-top:12px"><span class="grow"></span><button data-act="closeModal">닫기</button><button class="pri" data-act="prismaCopy">숫자 텍스트로 복사</button></div></div>`;
+  m.hidden = false;
+  m.dataset.prisma = txt;
+}
 /* ============ 홈: 큰 프로젝트 바로가기 ============ */
 function homeView() {
   const gs = groups();
@@ -1196,13 +1348,13 @@ function papersView() {
   const tagsHere = tagCounts(base.map(e => ({ tags: e.tags })));
   if (UI.tagF && !tagsHere.some(([t]) => t === UI.tagF)) UI.tagF = '';
   const sr = subs.length > 0 && subs.every(isSR);
-  const sf = SRF.find(x => x[0] === UI.srF) || SRF[0];
+  const sf = srFilt(UI.srF);
   let list = UI.tagF ? base.filter(e => e.tags.includes(UI.tagF)) : sr ? base.filter(sf[2]) : base.filter(e => f[2](e, mode));
   if (q) list = list.filter(e => e.copies.some(x => (x.title + ' ' + (x.abstract || '') + ' ' + (x.note || '') + ' ' + (x.journal || '')).toLowerCase().includes(q)));
   const by = { score: (a, b) => b.sc.fin - a.sc.fin, new: (a, b) => String(b.x.date || b.x.year).localeCompare(String(a.x.date || a.x.year)), cites: (a, b) => (b.cites ?? -1) - (a.cites ?? -1), found: (a, b) => String(b.x.foundAt).localeCompare(String(a.x.foundAt)) };
   list.sort(by[UI.sort] || by.score);
   lastList = list;
-  const shown = list.slice(0, UI.shown);
+  const shown = sr && srReview() ? list : list.slice(0, UI.shown);
   const counts = STRICT.map(([k]) => base.filter(e => passStrict(e, k)).length);
   const models = subs.map(s => scores(s).model).filter(Boolean);
   const info = models.length ? `점수 = 내 판단 학습(관련 ${models.reduce((a, m) => a + m.pos, 0)}편) + 검색 개념 일치${base.some(e => e.x.aiScore != null) ? ' + AI 점수(있을 때)' : ''}` : '점수 = 검색 개념 일치. ⭐나 관련을 3편 이상 고르면 내 판단을 학습해 점수가 정확해져요.';
@@ -1219,7 +1371,7 @@ function papersView() {
   </div>
   ${UI.addOpen ? findBox('papers') : ''}
   ${noQuery.length ? `<div class="panel small">검색 개념이 아직 없어요: ${noQuery.map(s => `<button class="small" data-act="gotoSetup" data-id="${esc(s.id)}">${esc(s.name)} → 검색 설정</button>`).join(' ')}</div>` : ''}
-  ${sr ? srPanel(base) : `<div class="strict">
+  ${sr ? srPanel(base) + srSuggest(base) : `<div class="strict">
     <div class="seg" role="group" aria-label="추천 범위">${STRICT.map(([k, l], i) => `<button class="${mode === k ? 'on' : ''}" data-act="strict" data-id="${k}" aria-pressed="${mode === k}">${l}<small>${counts[i]}편</small></button>`).join('')}</div>
     <div class="small mute">${STRICT.find(s => s[0] === mode)[2]}. ⭐·관련으로 고른 논문은 항상 보여요.</div>
   </div>
@@ -1236,7 +1388,8 @@ function papersView() {
     ${gmOn() ? (aiRun ? `<span class="small">${esc(aiRun.msg || '')}</span><button data-act="aiStop">■ 멈추기</button>` : sr ? `<select id="aiN" style="width:auto" aria-label="몇 편">${[5, 10, 20, 50].map(n => `<option value="${n}" ${+UI.aiN === n ? 'selected' : ''}>${n}편</option>`).join('')}</select><button data-act="aiBatch" data-v="sr" ${busy ? 'disabled' : ''}>🤖 아래 목록 AI 판단 받기</button>` : `<button data-act="aiBatch" ${busy ? 'disabled' : ''}>AI 분석: 보이는 상위 5편</button>`) : ''}
   </div>
   <div class="info">${sr ? 'SR 모드: 검색된 논문을 모두 보여 줘요. 점수·AI는 참고용이고, 포함·제외는 직접 정해요.' : info}<span class="kbd-hint"> · 단축키 <kbd>j</kbd><kbd>k</kbd> 이동 <kbd>s</kbd> ⭐ <kbd>r</kbd> ${sr ? '포함' : '관련'} <kbd>x</kbd> ${sr ? '제외' : '무관'} <kbd>o</kbd> 열기 <kbd>l</kbd> 라벨 <kbd>m</kbd> 메모</span></div>
-  ${list.length ? `<ol class="list">${shown.map(card).join('')}</ol>${list.length > UI.shown ? `<button class="more" data-act="more">더 보기 (${list.length - UI.shown}편 남음)</button>` : ''}`
+  ${sr ? srConfirmBar(list) : ""}
+  ${list.length ? `<ol class="list">${shown.map(card).join('')}</ol>${list.length > shown.length ? `<button class="more" data-act="more">더 보기 (${list.length - shown.length}편 남음)</button>` : ''}`
     : `<div class="panel mute">${base.length && sr ? (UI.srF === 'todo' || !UI.srF ? '🎉 미선별 논문이 없어요. 선별을 모두 마쳤어요.' : '이 조건에 맞는 논문이 없어요.') : base.length ? (UI.filter === 'rec' && mode !== 'broad' ? '이 범위에 맞는 논문이 없어요. 위에서 "유사한 것까지"를 눌러 보세요.' : '이 조건에 맞는 논문이 없어요.') : '아직 논문이 없어요. 검색 설정에서 검색 개념을 정하고 "지금 수집"을 눌러 주세요.'}</div>`}`;
 }
 function card(e) {
@@ -1254,6 +1407,7 @@ function card(e) {
     <div>
       <div class="t" data-act="open" data-id="${k}">${esc(x.title)}</div>
       <div class="m">${esc([x.journalAbbr || x.journal, x.year].filter(Boolean).join(' · '))}${subTags}${srcs.map(z => `<span class="tag">${esc(z)}</span>`).join('')}${(x.pubTypes || []).some(t => /Review/.test(t)) ? '<span class="tag">Review</span>' : ''}${e.cites != null ? `<span class="tag" title="OpenAlex 인용 횟수">인용 ${e.cites}</span>` : ''}${e.retr ? '<span class="tag retr">⚠ 철회된 논문</span>' : ''}${xa ? '<span class="tag">AI</span>' : ''}${e.tags.map(t => `<span class="tag ut">${esc(t)}</span>`).join('')}</div>
+      ${srC && e.label == null && scrOf(e) ? (s0 => `<div class="aisug ${s0.d === "include" ? "ok" : s0.d === "exclude" ? "no" : ""}">🤖 1차 선별: <b>${s0.d === "include" ? "포함 제안" : s0.d === "exclude" ? "제외 제안" + (s0.r ? " · " + esc(s0.r) : "") : "확인 필요"}</b>${s0.why ? " — " + esc(s0.why) : ""}${srReview() ? `<label class="cfm"><input type="checkbox" data-skip="${k}" ${skipSet.has(x.key) ? "" : "checked"}> 확정에 포함</label>` : ""}</div>`)(scrOf(e)) : ""}
       ${srC && aiS != null && e.label == null ? `<div class="aisug ${aiS >= 70 ? 'ok' : aiS < 40 ? 'no' : ''}">🤖 AI ${aiS}점 · ${aiV}${xa?.ai?.opinion ? ` — ${esc(xa.ai.opinion.slice(0, 140))}${xa.ai.opinion.length > 140 ? '…' : ''}` : ''}</div>` : ''}${srC && e.label === 0 && xr ? `<div class="small" style="color:var(--bad);margin-top:4px;cursor:pointer" data-act="exEdit" data-id="${k}" title="눌러서 바꾸기">제외 사유: ${esc(xr)} ✎</div>` : ''}
       ${memoBlock(e, k)}
       <div class="acts">
@@ -1667,7 +1821,20 @@ document.addEventListener('click', async e => {
       try { await aiOne(cs); UI.open = id; commit(); } catch (err) { toast(err.message, 6000); render(); }
       break;
     }
-    case 'srF': UI.srF = id; UI.tagF = ''; UI.shown = 30; render(); break;
+    case 'srScreen': srScreen(); break;
+    case 'srConfirm': {
+      const ex = (UI.srF || '').startsWith('aix:'), r = ex ? UI.srF.slice(4) : '';
+      const go = lastList.filter(e => e.label == null && !skipSet.has(e.x.key));
+      go.forEach(e => e.copies.forEach(c => { c.label = ex ? 0 : 1; if (ex) c.exReason = r === '사유 없음' ? '' : r; c.read = true; c.screenBy = 'AI 제안·연구자 확인'; touch(c); }));
+      const left = lastList.length - go.length;
+      skipSet.clear(); UI.srF = left ? UI.srF : 'todo'; commit();
+      toast(`${go.length}편 ${ex ? `제외 확정 (사유: ${r})` : '포함 확정'}${left ? ` · 체크 해제한 ${left}편은 미선별로 남겼어요` : ''}`, 5000);
+      break;
+    }
+    case 'srSkipAll': if (skipSet.size) skipSet.clear(); else lastList.forEach(e => skipSet.add(e.x.key)); softRender(); break;
+    case 'prisma': openPrisma(); break;
+    case 'prismaCopy': copyText($('#modal').dataset.prisma); break;
+    case 'srF': UI.srF = id; UI.tagF = ''; skipSet.clear(); UI.shown = 30; render(); break;
     case 'exReason': { const cs = copiesOf(id); if (!cs.length) break; const v = el.dataset.v, cur = cs.map(c => c.exReason).find(Boolean); cs.forEach(c => { c.exReason = cur === v ? '' : v; touch(c); }); UI.exEdit = null; commit(); break; }
     case 'exEdit': UI.exEdit = UI.exEdit === id ? null : id; render(); break;
     case 'aiStop': if (aiRun) { aiRun.stop = true; aiRun.msg = '멈추는 중… (지금 분석 중인 논문까지)'; render(); } break;
@@ -1873,6 +2040,8 @@ document.addEventListener('change', e => {
   if (t.id === 'refNum') { UI.refNum = t.checked; render(); }
   if (t.dataset.pmode) { const p0 = curProj(); if (p0 && draft) { draft.f.purpose = t.dataset.pmode === 'sr' ? 'sr' : (p0.purpose === 'sr' ? 'review' : p0.purpose); render(); } }
   if (t.id === 'aiN') { UI.aiN = t.value; saveUI(); }
+  if (t.id === 'screenN') { UI.screenN = t.value; saveUI(); }
+  if (t.dataset.skip) { t.checked ? skipSet.delete(t.dataset.skip) : skipSet.add(t.dataset.skip); render(); }
   if (t.id === 'pruneAll') document.querySelectorAll('[data-prune]').forEach(c => { c.checked = t.checked; });
   if (t.id === 'f_yearFrom' || t.id === 'f_yearTo') { if (draft) draft.f[t.id.slice(2)] = t.value; previewCount(); }
   if (t.id === 'pvStyle') { UI.refStyle = t.value; render(); openRefPreview(); }
