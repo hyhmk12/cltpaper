@@ -97,6 +97,20 @@ ol.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .dlg h3{font-size:16px;margin:18px 0 8px;border-top:1px solid var(--line);padding-top:14px}
 .dlg.wide{max-width:860px}
 .prl li{padding:6px 0;border-bottom:1px solid var(--line)}
+.srp .srh{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}
+.srbar{height:10px;border-radius:999px;background:light-dark(#e8eaef,#2a2f38);overflow:hidden;display:flex}
+.srbar i{display:block;height:100%}.srbar .i,.d.i{background:var(--ok)}.srbar .x,.d.x{background:var(--bad)}
+.srleg{display:flex;gap:14px;margin-top:6px}.srleg span{display:inline-flex;align-items:center;gap:5px}
+.d{display:inline-block;width:10px;height:10px;border-radius:3px;background:light-dark(#d5d9e0,#3a404a)}
+.card.inc{border-left:4px solid var(--ok)}
+.aisug{margin-top:6px;font-size:13.5px;padding:5px 10px;border-radius:6px;background:light-dark(#f1f3f7,#22272f);border-left:3px solid var(--mute)}
+.aisug.ok{border-left-color:var(--ok);background:var(--okBg)}.aisug.no{border-left-color:var(--bad);background:var(--badBg)}
+.exr{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding:8px;border:1px dashed var(--bad);border-radius:8px}
+.exr .chip{font-size:13px;min-height:30px}
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:6px}
+.mode{display:grid!important;grid-template-columns:auto 1fr;gap:2px 8px;align-items:center;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;background:var(--card)}
+.mode input{width:auto;grid-row:span 2}.mode b{font-size:15px}.mode span{grid-column:2;font-size:13px;color:var(--mute)}
+.mode.on{border-color:var(--brand);background:var(--brandBg)}
 .brand{cursor:pointer}
 .home{position:relative;margin:-18px -16px 0;padding:34px 16px 60px;min-height:calc(100vh - 60px);background:
   radial-gradient(900px 420px at 8% -5%,light-dark(rgba(99,132,255,.22),rgba(70,100,220,.25)),transparent 70%),
@@ -403,8 +417,8 @@ function oaAbstract(inv) {
 }
 const OA_SEL = 'id,doi,title,publication_year,publication_date,authorships,primary_location,abstract_inverted_index,biblio,ids,type,cited_by_count,is_retracted,referenced_works_count';
 const oaUrl = (path, params = '') => `https://api.openalex.org/${path}${path.includes('?') ? '&' : '?'}select=${OA_SEL}${params}${CFG.oaKey ? '&api_key=' + encodeURIComponent(CFG.oaKey) : ''}`;
-async function oaSearch(q, from, n, filter) {
-  let u = `https://api.openalex.org/works?per-page=${Math.min(n, 200)}&select=${OA_SEL}`;
+async function oaSearch(q, from, n, filter, page) {
+  let u = `https://api.openalex.org/works?per-page=${Math.min(n, 200)}&select=${OA_SEL}${page ? "&page=" + page : ""}`;
   if (q) u += '&search=' + encodeURIComponent(q);
   const fl = [from && `from_publication_date:${from}`, filter].filter(Boolean);
   if (fl.length) u += '&filter=' + fl.join(',');
@@ -516,7 +530,7 @@ const yrEp = p => { const y = yrs(p); return y.on ? ` AND PUB_YEAR:[${y.f || 180
 const inYrs = (p, x) => { const y = yrs(p), v = +String(x.year || x.date || '').slice(0, 4); return !y.on || !v || ((!y.f || v >= y.f) && (!y.t || v <= y.t)); };
 async function collectOne(p, pre = '') {
   progPre = pre;
-  const first = !p.lastRun, max = +p.firstMax || 200;
+  const first = !p.lastRun, max = isSR(p) ? 9999 : (+p.firstMax || 200);
   const ix = buildIndex(p.id), rep = [];
   const src = p.sources || { pubmed: true };
   const Y = yrs(p), late = (a, b) => [a, b].filter(Boolean).sort().pop() || null;
@@ -536,7 +550,9 @@ async function collectOne(p, pre = '') {
     if (src.openalex && tq) {
       try {
         prog('OpenAlex 검색 중…');
-        const got = await oaSearch(tq, oaFrom(first ? null : daysAgo(p.lastRun, 30)), first ? Math.min(max, 200) : 100, oaTo);
+        let got = [];
+        if (isSR(p) && first) { for (let pg = 1; pg <= 10; pg++) { const part = await oaSearch(tq, oaFrom(null), 200, oaTo, pg); got.push(...part); prog(`OpenAlex 검색 중… ${got.length}편`); if (part.length < 200) break; } }
+        else got = await oaSearch(tq, oaFrom(first ? null : daysAgo(p.lastRun, 30)), first ? Math.min(max, 200) : 100, oaTo);
         let n = 0; for (const x of got) if (inYrs(p, x) && addFound(p.id, x, ix)) n++;
         rep.push(`OpenAlex ${n}편`);
       } catch (e) { rep.push('OpenAlex 실패(' + e.message + ')'); }
@@ -1104,6 +1120,41 @@ function render() {
   if (UI.tab === 'setup' && p) setTimeout(previewCount, 0);
 }
 
+/* ============ SR(체계적 문헌고찰) 모드: 검색된 논문을 모두 가져와 직접 선별 ============ */
+const isSR = p => p?.purpose === 'sr';
+const EX_REASONS = ['주제 다름', '대상 다름', '연구 설계 다름', '노출·결과 변수 다름', '리뷰·사설·학회 초록', '원문 없음', '언어', '중복', '기타'];
+const SRF = [['todo', '미선별', e => e.label == null], ['inc', '✓ 포함', e => e.label === 1], ['exc', '✕ 제외', e => e.label === 0], ['star', '⭐ 레퍼런스', e => e.starred], ['ai', '🤖 AI 판단 있음', e => e.copies.some(c => c.ai)], ['all', '전체', () => true]];
+let aiRun = null;
+let lastList = [];
+const softRender = () => { const a = document.activeElement; if (a && /INPUT|TEXTAREA/.test(a.tagName) && a.closest('#main') && a.id !== 'q') return; render(); };
+async function srAiBatch() {
+  if (aiRun || busy) return;
+  const N = +UI.aiN || 10;
+  const sets = (lastList || []).filter(e => !e.copies.some(c => c.ai)).slice(0, N).map(e => e.copies);
+  if (!sets.length) { toast('이 목록의 논문은 이미 모두 AI 판단을 받았어요'); return; }
+  aiRun = { stop: false, msg: '' }; let done = 0;
+  try {
+    for (let i = 0; i < sets.length && !aiRun.stop; i++) {
+      aiRun.msg = `🤖 AI 판단 중… ${i + 1}/${sets.length}`; softRender();
+      await aiOne(sets[i]); done++; commit({ quiet: true }); softRender();
+      if (i < sets.length - 1 && !aiRun.stop) await sleep(4500);
+    }
+    toast(`${done}편 AI 판단을 받았어요`);
+  } catch (err) { toast(err.message, 6000); }
+  finally { aiRun = null; commit({ quiet: true }); softRender(); }
+}
+function srPanel(base) {
+  const n = base.length, inc = base.filter(e => e.label === 1).length, exc = base.filter(e => e.label === 0).length, todo = n - inc - exc;
+  const pct = n ? Math.round(100 * (inc + exc) / n) : 0;
+  const rs = new Map(); base.filter(e => e.label === 0).forEach(e => { const r = e.copies.map(c => c.exReason).find(Boolean) || '사유 미입력'; rs.set(r, (rs.get(r) || 0) + 1); });
+  return `<div class="panel srp">
+    <div class="srh"><b>선별 진행</b><span class="small mute">${inc + exc} / ${n}편 (${pct}%)</span></div>
+    <div class="srbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i class="i" style="width:${n ? 100 * inc / n : 0}%"></i><i class="x" style="width:${n ? 100 * exc / n : 0}%"></i></div>
+    <div class="small srleg"><span><i class="d i"></i>포함 ${inc}</span><span><i class="d x"></i>제외 ${exc}</span><span><i class="d"></i>미선별 ${todo}</span></div>
+    ${rs.size ? `<div class="small mute" style="margin-top:6px">제외 사유: ${[...rs].sort((a, b) => b[1] - a[1]).map(([r, c]) => `${esc(r)} ${c}`).join(' · ')}</div>` : ''}
+  </div>
+  <div class="bar"><div class="chips scroll">${SRF.map(([k, l, fn]) => `<button class="chip ${!UI.tagF && (UI.srF || 'todo') === k ? 'on' : ''}" data-act="srF" data-id="${k}">${l} ${base.filter(fn).length}</button>`).join('')}</div></div>`;
+}
 /* ============ 홈: 큰 프로젝트 바로가기 ============ */
 function homeView() {
   const gs = groups();
@@ -1144,10 +1195,13 @@ function papersView() {
   const q = UI.q.trim().toLowerCase();
   const tagsHere = tagCounts(base.map(e => ({ tags: e.tags })));
   if (UI.tagF && !tagsHere.some(([t]) => t === UI.tagF)) UI.tagF = '';
-  let list = UI.tagF ? base.filter(e => e.tags.includes(UI.tagF)) : base.filter(e => f[2](e, mode));
+  const sr = subs.length > 0 && subs.every(isSR);
+  const sf = SRF.find(x => x[0] === UI.srF) || SRF[0];
+  let list = UI.tagF ? base.filter(e => e.tags.includes(UI.tagF)) : sr ? base.filter(sf[2]) : base.filter(e => f[2](e, mode));
   if (q) list = list.filter(e => e.copies.some(x => (x.title + ' ' + (x.abstract || '') + ' ' + (x.note || '') + ' ' + (x.journal || '')).toLowerCase().includes(q)));
   const by = { score: (a, b) => b.sc.fin - a.sc.fin, new: (a, b) => String(b.x.date || b.x.year).localeCompare(String(a.x.date || a.x.year)), cites: (a, b) => (b.cites ?? -1) - (a.cites ?? -1), found: (a, b) => String(b.x.foundAt).localeCompare(String(a.x.foundAt)) };
   list.sort(by[UI.sort] || by.score);
+  lastList = list;
   const shown = list.slice(0, UI.shown);
   const counts = STRICT.map(([k]) => base.filter(e => passStrict(e, k)).length);
   const models = subs.map(s => scores(s).model).filter(Boolean);
@@ -1165,11 +1219,11 @@ function papersView() {
   </div>
   ${UI.addOpen ? findBox('papers') : ''}
   ${noQuery.length ? `<div class="panel small">검색 개념이 아직 없어요: ${noQuery.map(s => `<button class="small" data-act="gotoSetup" data-id="${esc(s.id)}">${esc(s.name)} → 검색 설정</button>`).join(' ')}</div>` : ''}
-  <div class="strict">
+  ${sr ? srPanel(base) : `<div class="strict">
     <div class="seg" role="group" aria-label="추천 범위">${STRICT.map(([k, l], i) => `<button class="${mode === k ? 'on' : ''}" data-act="strict" data-id="${k}" aria-pressed="${mode === k}">${l}<small>${counts[i]}편</small></button>`).join('')}</div>
     <div class="small mute">${STRICT.find(s => s[0] === mode)[2]}. ⭐·관련으로 고른 논문은 항상 보여요.</div>
   </div>
-  <div class="bar"><div class="chips scroll">${FILTERS.map(([k, l, fn]) => `<button class="chip ${!UI.tagF && UI.filter === k ? 'on' : ''}" data-act="filter" data-id="${k}">${l} ${base.filter(e => fn(e, mode)).length}</button>`).join('')}</div></div>
+  <div class="bar"><div class="chips scroll">${FILTERS.map(([k, l, fn]) => `<button class="chip ${!UI.tagF && UI.filter === k ? 'on' : ''}" data-act="filter" data-id="${k}">${l} ${base.filter(e => fn(e, mode)).length}</button>`).join('')}</div></div>`}
   ${tagsHere.length ? `<div class="bar"><div class="chips scroll"><span class="small mute" style="align-self:center;flex:none">내 라벨</span>${tagsHere.map(([t, n]) => `<button class="chip ut ${UI.tagF === t ? 'on' : ''}" data-act="tagF" data-v="${esc(t)}">${esc(t)} ${n}</button>`).join('')}<button class="ghost small" data-act="tagEdit">${UI.tagEdit ? '라벨 편집 닫기' : '✏️ 라벨 편집'}</button></div></div>` : ''}
   ${UI.tagEdit ? `<div class="panel small"><b>라벨 편집</b> <span class="mute">— 이름을 고치고 칸 밖을 누르면 모든 프로젝트의 논문에 바로 반영돼요</span>
     <div class="tagedit">${tagCounts(allPapers()).map(([t, n]) => `<div><input data-tagren="${esc(t)}" value="${esc(t)}" aria-label="라벨 이름"><span class="mute">${n}편</span><button class="small" data-act="tagDel" data-v="${esc(t)}" style="color:var(--bad)">삭제</button></div>`).join('')}</div></div>` : ''}
@@ -1179,11 +1233,11 @@ function papersView() {
     <select id="range" style="max-width:150px" aria-label="기간">${[['all', '전체 기간'], ['w1', '최근 1주'], ['m1', '최근 1달'], ['m3', '최근 3달'], ['y1', '최근 1년']].map(([v, l]) => `<option value="${v}" ${(UI.range || 'all') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <select id="sort" style="max-width:160px" aria-label="정렬"><option value="score" ${UI.sort === 'score' ? 'selected' : ''}>점수순</option><option value="new" ${UI.sort === 'new' ? 'selected' : ''}>출판 최신순</option><option value="cites" ${UI.sort === "cites" ? "selected" : ""}>인용 많은순</option><option value="found" ${UI.sort === 'found' ? 'selected' : ''}>수집 최신순</option></select>
     <span class="grow"></span>
-    ${gmOn() ? `<button data-act="aiBatch" ${busy ? 'disabled' : ''}>AI 분석: 보이는 상위 5편</button>` : ''}
+    ${gmOn() ? (aiRun ? `<span class="small">${esc(aiRun.msg || '')}</span><button data-act="aiStop">■ 멈추기</button>` : sr ? `<select id="aiN" style="width:auto" aria-label="몇 편">${[5, 10, 20, 50].map(n => `<option value="${n}" ${+UI.aiN === n ? 'selected' : ''}>${n}편</option>`).join('')}</select><button data-act="aiBatch" data-v="sr" ${busy ? 'disabled' : ''}>🤖 아래 목록 AI 판단 받기</button>` : `<button data-act="aiBatch" ${busy ? 'disabled' : ''}>AI 분석: 보이는 상위 5편</button>`) : ''}
   </div>
-  <div class="info">${info}<span class="kbd-hint"> · 단축키 <kbd>j</kbd><kbd>k</kbd> 이동 <kbd>s</kbd> ⭐ <kbd>r</kbd> 관련 <kbd>x</kbd> 무관 <kbd>o</kbd> 열기 <kbd>l</kbd> 라벨 <kbd>m</kbd> 메모</span></div>
+  <div class="info">${sr ? 'SR 모드: 검색된 논문을 모두 보여 줘요. 점수·AI는 참고용이고, 포함·제외는 직접 정해요.' : info}<span class="kbd-hint"> · 단축키 <kbd>j</kbd><kbd>k</kbd> 이동 <kbd>s</kbd> ⭐ <kbd>r</kbd> ${sr ? '포함' : '관련'} <kbd>x</kbd> ${sr ? '제외' : '무관'} <kbd>o</kbd> 열기 <kbd>l</kbd> 라벨 <kbd>m</kbd> 메모</span></div>
   ${list.length ? `<ol class="list">${shown.map(card).join('')}</ol>${list.length > UI.shown ? `<button class="more" data-act="more">더 보기 (${list.length - UI.shown}편 남음)</button>` : ''}`
-    : `<div class="panel mute">${base.length ? (UI.filter === 'rec' && mode !== 'broad' ? '이 범위에 맞는 논문이 없어요. 위에서 "유사한 것까지"를 눌러 보세요.' : '이 조건에 맞는 논문이 없어요.') : '아직 논문이 없어요. 검색 설정에서 검색 개념을 정하고 "지금 수집"을 눌러 주세요.'}</div>`}`;
+    : `<div class="panel mute">${base.length && sr ? (UI.srF === 'todo' || !UI.srF ? '🎉 미선별 논문이 없어요. 선별을 모두 마쳤어요.' : '이 조건에 맞는 논문이 없어요.') : base.length ? (UI.filter === 'rec' && mode !== 'broad' ? '이 범위에 맞는 논문이 없어요. 위에서 "유사한 것까지"를 눌러 보세요.' : '이 조건에 맞는 논문이 없어요.') : '아직 논문이 없어요. 검색 설정에서 검색 개념을 정하고 "지금 수집"을 눌러 주세요.'}</div>`}`;
 }
 function card(e) {
   const x = e.x, s = e.sc.fin ?? 0, open = UI.open === x.key, k = esc(x.key);
@@ -1193,16 +1247,19 @@ function card(e) {
   const note = e.copies.map(c => c.note).find(Boolean) || '';
   const xa = e.copies.find(c => c.ai);
   const srcs = [...new Set(e.copies.flatMap(c => c.sources || []))];
-  return `<li class="card ${e.read ? '' : 'unread'} ${e.label === 0 ? 'bad' : ''}" data-key="${k}">
+  const srC = e.copies.some(c => isSR(DB.projects[c.pid])), xr = e.copies.map(c => c.exReason).find(Boolean) || '';
+  const aiS = xa?.aiScore ?? x.aiScore, aiV = aiS == null ? '' : aiS >= 70 ? '포함 권장' : aiS < 40 ? '제외 권장' : '애매';
+  return `<li class="card ${e.read ? '' : 'unread'} ${e.label === 0 ? 'bad' : ''} ${srC && e.label === 1 ? 'inc' : ''}" data-key="${k}">
     <div class="sc" style="--h:${h}" title="키워드 ${e.sc.kw ?? '-'} · 학습 ${e.sc.ml ?? '-'} · AI ${x.aiScore ?? '-'}">${s}</div>
     <div>
       <div class="t" data-act="open" data-id="${k}">${esc(x.title)}</div>
       <div class="m">${esc([x.journalAbbr || x.journal, x.year].filter(Boolean).join(' · '))}${subTags}${srcs.map(z => `<span class="tag">${esc(z)}</span>`).join('')}${(x.pubTypes || []).some(t => /Review/.test(t)) ? '<span class="tag">Review</span>' : ''}${e.cites != null ? `<span class="tag" title="OpenAlex 인용 횟수">인용 ${e.cites}</span>` : ''}${e.retr ? '<span class="tag retr">⚠ 철회된 논문</span>' : ''}${xa ? '<span class="tag">AI</span>' : ''}${e.tags.map(t => `<span class="tag ut">${esc(t)}</span>`).join('')}</div>
+      ${srC && aiS != null && e.label == null ? `<div class="aisug ${aiS >= 70 ? 'ok' : aiS < 40 ? 'no' : ''}">🤖 AI ${aiS}점 · ${aiV}${xa?.ai?.opinion ? ` — ${esc(xa.ai.opinion.slice(0, 140))}${xa.ai.opinion.length > 140 ? '…' : ''}` : ''}</div>` : ''}${srC && e.label === 0 && xr ? `<div class="small" style="color:var(--bad);margin-top:4px;cursor:pointer" data-act="exEdit" data-id="${k}" title="눌러서 바꾸기">제외 사유: ${esc(xr)} ✎</div>` : ''}
       ${memoBlock(e, k)}
       <div class="acts">
         <button class="b-star ${e.starred ? 'on' : ''}" data-act="star" data-id="${k}">${e.starred ? '⭐ 레퍼런스' : '☆ 레퍼런스'}</button>
-        <button class="b-ok ${e.label === 1 ? 'on' : ''}" data-act="label" data-v="1" data-id="${k}">관련</button>
-        <button class="b-bad ${e.label === 0 ? 'on' : ''}" data-act="label" data-v="0" data-id="${k}">무관</button>
+        <button class="b-ok ${e.label === 1 ? 'on' : ''}" data-act="label" data-v="1" data-id="${k}">${srC ? "✓ 포함" : "관련"}</button>
+        <button class="b-bad ${e.label === 0 ? 'on' : ''}" data-act="label" data-v="0" data-id="${k}">${srC ? "✕ 제외" : "무관"}</button>
         <button class="${UI.tagOpen === x.key ? 'on' : ''}" data-act="tagOpen" data-id="${k}" title="내 라벨 붙이기">🏷 라벨</button>
         ${UI.noteEdit === x.key ? '' : `<button data-act="noteEdit" data-id="${k}">${note ? '✏️ 메모 수정' : '📝 메모'}</button>`}
         <button data-act="open" data-id="${k}">${open ? '접기' : '초록 보기'}</button>
@@ -1210,6 +1267,7 @@ function card(e) {
         <a href="#snow=${encodeURIComponent(x.oaid || ident(x))}&to=${encodeURIComponent(x.pid)}" target="_blank" rel="noopener" title="새 탭에서 이 논문의 참고문헌·인용 논문 보기">🔗 참고·인용 논문</a>
         ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${x.pmid ? 'PubMed' : 'DOI'} ↗</a>` : ''}
       </div>
+      ${srC && e.label === 0 && (!xr || UI.exEdit === x.key) ? `<div class="exr"><span class="small mute">제외 사유</span>${EX_REASONS.map(r => `<button class="chip ${xr === r ? "on" : ""}" data-act="exReason" data-id="${k}" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}
       ${UI.tagOpen === x.key ? `<div class="tagpick">${tagCounts(allPapers()).map(([t]) => `<button class="chip ut ${e.tags.includes(t) ? 'on' : ''}" data-act="tagToggle" data-id="${k}" data-v="${esc(t)}">${esc(t)}</button>`).join('')}<input data-newtag="${k}" placeholder="새 라벨: 글자나 이모지 입력 후 Enter (예: 🔥, 방법론 참고, 서론)" aria-label="새 라벨"></div>` : ''}
       ${open ? `<div class="det">
         <div class="abs">${x.abstract ? fmtAbs(x.abstract) : `<span class="mute">초록이 없어요.</span>${x.pmid ? ' <button data-act="fill" data-id="' + k + '">PubMed에서 가져오기</button>' : ''}`}</div>
@@ -1414,6 +1472,8 @@ function setupView(p) {
   return `
   <div class="panel form">
     <label>세부 프로젝트 이름<input id="f_name" value="${fv('name', p.name)}"></label>
+    <div><b class="small">이 세부 프로젝트 방식</b>
+      <div class="modes">${[['monitor', '새 논문 추천받기', '검색 결과를 점수·AI로 골라서 추천해요. 새 논문 모니터링·종설에 맞아요.'], ['sr', '체계적 문헌고찰 (SR)', '검색된 논문을 모두 가져와요. 초록을 보며 직접 포함·제외해요. AI 판단은 원할 때만.']].map(([k, l, dsc]) => { const cur = (d.f.purpose ?? p.purpose) === 'sr' ? 'sr' : 'monitor'; return `<label class="mode ${cur === k ? 'on' : ''}"><input type="radio" name="pmode" data-pmode="${k}" ${cur === k ? 'checked' : ''}><b>${l}</b><span>${dsc}</span></label>`; }).join('')}</div></div>
     <label>① 무엇을 찾고 싶나요? <span>한국어로 편하게 써 주세요. AI가 이걸 보고 검색 개념을 채워요</span><textarea id="f_description" rows="4" placeholder="예: 우울과 불안이 청소년·초기 성인의 흡연과 금연에 미치는 영향">${fv('description', p.description)}</textarea></label>
     <div class="bar">
       <button class="pri" data-act="aiQuery" ${busy ? 'disabled' : ''}>✨ AI로 검색 개념 채우기</button>
@@ -1443,14 +1503,14 @@ function setupView(p) {
       <label>OpenAlex · Europe PMC · Google Scholar 검색식<textarea id="f_textQuery" rows="3" placeholder="${esc(toText(d.q))}">${esc(d.tq)}</textarea></label>
       <label>RISS 검색어 <span>한국어 키워드, 쉼표로 구분</span><input id="f_keywords" value="${fv('keywords', p.keywords)}"></label>
       <div class="row2">
-        <label>목적<select id="f_purpose"><option value="monitor" ${(d.f.purpose ?? p.purpose) !== 'review' ? 'selected' : ''}>새 논문 모니터링</option><option value="review" ${(d.f.purpose ?? p.purpose) === 'review' ? 'selected' : ''}>종설·리뷰 작성</option></select></label>
+        
         <label>큰 프로젝트<select id="f_gid">${groups().map(g => `<option value="${esc(g.id)}" ${(d.f.gid ?? p.gid) === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
         <label>처음 수집할 최대 개수<input id="f_firstMax" type="number" min="10" max="1000" value="${fv('firstMax', +p.firstMax || 200)}"></label>
         <label>수집 기준일 <span>이 날짜 이후만</span><input id="f_lastRun" type="date" value="${fv('lastRun', p.lastRun)}"></label>
       </div></div></details>
     <div class="bar"><button class="pri" data-act="saveSetup">저장</button><button data-act="saveCollect" ${busy ? 'disabled' : ''}>저장하고 바로 수집</button></div>
     <label class="src" style="margin-top:4px"><input type="checkbox" id="refetch" ${p.refetchOff ? '' : 'checked'}>검색식을 바꿨다면 예전 논문도 새 검색식으로 다시 찾기 (최대 ${+p.firstMax || 200}편 · 이미 있는 논문과 ⭐·판단·메모·라벨은 그대로)</label>
-    <label class="src" style="margin-top:2px"><input type="checkbox" id="prunechk" ${p.pruneOff ? '' : 'checked'}>검색식이나 출판 연도를 바꿨다면 지금 검색식에 맞지 않는 기존 논문도 정리하기 (지우기 전에 목록을 보여 줘요 · ⭐·판단·메모·라벨 있는 논문은 안 건드려요)</label>
+    <label class="src" style="margin-top:2px"><input type="checkbox" id="prunechk" ${(d.f.purpose ?? p.purpose) === "sr" || p.pruneOff ? "" : "checked"}>검색식이나 출판 연도를 바꿨다면 지금 검색식에 맞지 않는 기존 논문도 정리하기 (지우기 전에 목록을 보여 줘요 · ⭐·판단·메모·라벨 있는 논문은 안 건드려요)</label>
     <div class="bar" style="margin-top:10px"><button class="small" data-act="pruneNow" ${busy ? 'disabled' : ''}>🧹 지금 검색식에 맞지 않는 논문 찾기</button>${p.lastPrune?.keys?.length ? `<button class="small" data-act="pruneUndo">↩ ${esc(String(p.lastPrune.at || '').slice(0, 10))}에 정리한 ${p.lastPrune.keys.length}편 되돌리기</button>` : ''}</div>
   </div>
   <h2>변경 기록</h2>
@@ -1607,7 +1667,12 @@ document.addEventListener('click', async e => {
       try { await aiOne(cs); UI.open = id; commit(); } catch (err) { toast(err.message, 6000); render(); }
       break;
     }
+    case 'srF': UI.srF = id; UI.tagF = ''; UI.shown = 30; render(); break;
+    case 'exReason': { const cs = copiesOf(id); if (!cs.length) break; const v = el.dataset.v, cur = cs.map(c => c.exReason).find(Boolean); cs.forEach(c => { c.exReason = cur === v ? '' : v; touch(c); }); UI.exEdit = null; commit(); break; }
+    case 'exEdit': UI.exEdit = UI.exEdit === id ? null : id; render(); break;
+    case 'aiStop': if (aiRun) { aiRun.stop = true; aiRun.msg = '멈추는 중… (지금 분석 중인 논문까지)'; render(); } break;
     case 'aiBatch': {
+      if (el.dataset.v === 'sr') { srAiBatch(); break; }
       if (busy) break;
       const sets = [...document.querySelectorAll('.card[data-key]')].map(c => copiesOf(c.dataset.key)).filter(cs => cs.length && !cs.some(c => c.ai)).slice(0, 5);
       if (!sets.length) { toast('보이는 논문은 이미 모두 분석했어요'); break; }
@@ -1806,6 +1871,8 @@ document.addEventListener('change', e => {
   if (t.id === 'range') { UI.range = t.value; UI.shown = 30; render(); }
   if (t.id === 'refStyle') { UI.refStyle = t.value; render(); }
   if (t.id === 'refNum') { UI.refNum = t.checked; render(); }
+  if (t.dataset.pmode) { const p0 = curProj(); if (p0 && draft) { draft.f.purpose = t.dataset.pmode === 'sr' ? 'sr' : (p0.purpose === 'sr' ? 'review' : p0.purpose); render(); } }
+  if (t.id === 'aiN') { UI.aiN = t.value; saveUI(); }
   if (t.id === 'pruneAll') document.querySelectorAll('[data-prune]').forEach(c => { c.checked = t.checked; });
   if (t.id === 'f_yearFrom' || t.id === 'f_yearTo') { if (draft) draft.f[t.id.slice(2)] = t.value; previewCount(); }
   if (t.id === 'pvStyle') { UI.refStyle = t.value; render(); openRefPreview(); }
