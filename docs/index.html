@@ -1297,6 +1297,7 @@ function setupView(p) {
         <label>수집 기준일 <span>이 날짜 이후만</span><input id="f_lastRun" type="date" value="${fv('lastRun', p.lastRun)}"></label>
       </div></div></details>
     <div class="bar"><button class="pri" data-act="saveSetup">저장</button><button data-act="saveCollect" ${busy ? 'disabled' : ''}>저장하고 바로 수집</button></div>
+    <label class="src" style="margin-top:4px"><input type="checkbox" id="refetch" ${p.refetchOff ? '' : 'checked'}>검색식을 바꿨다면 예전 논문도 새 검색식으로 다시 찾기 (최대 ${+p.firstMax || 200}편 · 이미 있는 논문과 ⭐·판단·메모·라벨은 그대로)</label>
   </div>
   <h2>변경 기록</h2>
   <div class="panel">${(p.history || []).length ? [...p.history].reverse().map((h, i) => `<div class="hist"><b>${esc((h.at || '').slice(0, 16).replace('T', ' '))}</b> ${esc(h.note || '')} <button class="ghost small" data-act="restore" data-id="${p.history.length - 1 - i}">이 검색식으로 되돌리기</button><code>${esc(h.query || '')}</code></div>`).join('') : '<span class="mute">아직 기록이 없어요.</span>'}</div>
@@ -1311,9 +1312,14 @@ function saveSetup(p) {
   if (JSON.stringify(f.spec) !== JSON.stringify(Object.fromEntries(SPEC_ITEMS.map(([k]) => [k, { text: p.spec?.[k]?.text || '', mode: p.spec?.[k]?.mode || '' }])))) (p.history = p.history || []).push({ at: new Date().toISOString(), query: p.query || '', note: '항목별 조건 변경' });
   const changed = ['description', 'criteria', 'query', 'textQuery'].some(k => (p[k] || '') !== f[k]);
   if (changed) (p.history = p.history || []).push({ at: new Date().toISOString(), keywords: f.keywords, description: f.description, criteria: f.criteria, query: f.query, textQuery: f.textQuery, note: f.query !== (p.query || '') ? '검색식 변경' : '설명·기준 변경' });
+  const rf = $('#refetch'), qChanged = f.query !== (p.query || '') || f.textQuery !== (p.textQuery || '');
+  if (rf) f.refetchOff = !rf.checked;
+  const refetch = !!(qChanged && p.lastRun && (!rf || rf.checked));
+  if (refetch) f.lastRun = null;   // 다음 수집을 '처음 수집'처럼: 새 검색식으로 예전 논문까지 (이미 있는 논문은 건너뜀)
   if (f.gid !== p.gid) { f.order = subsOf(f.gid).length; UI.gid = f.gid; }
   Object.assign(p, f); touch(p);
   draft = null; aiSug = null;
+  return { refetch };
 }
 
 /* ============ 프로젝트 관리 창 ============ */
@@ -1515,7 +1521,7 @@ document.addEventListener('click', async e => {
     case 'fillRefs': { const n = await fillMeta(refEntries().flatMap(e => e.copies)); toast(n + '편 채웠어요'); break; }
     case 'saveSetup': case 'saveCollect': {
       if (!p) break;
-      saveSetup(p); commit(); toast('저장했어요');
+      const r = saveSetup(p); commit(); toast(r.refetch ? (act === 'saveCollect' ? '저장했어요 · 새 검색식으로 예전 논문까지 찾아요' : '저장했어요 · 다음 수집 때 새 검색식으로 예전 논문까지 찾아요') : '저장했어요', 4500);
       if (act === 'saveCollect' && (p.query || p.textQuery)) { UI.tab = 'papers'; render(); collect([p]); }
       break;
     }
