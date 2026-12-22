@@ -95,6 +95,10 @@ ol.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .dlg{background:var(--bg);border-radius:14px;max-width:640px;width:100%;max-height:90vh;overflow:auto;padding:20px}
 .dlg h2{margin-top:0}
 .dlg h3{font-size:16px;margin:18px 0 8px;border-top:1px solid var(--line);padding-top:14px}
+.dlg.wide{max-width:860px}
+.pv{background:#fff;color:#111;border:1px solid var(--line);border-radius:8px;padding:18px 22px;max-height:62vh;overflow:auto;font:15px/1.7 'Times New Roman','Batang',serif}
+.pv p{margin:0 0 10px}.pv.num p{display:grid;grid-template-columns:2.2em 1fr}.pv.hang p{padding-left:2em;text-indent:-2em}
+pre.pv{font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#16181d;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:30;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
 @media(max-width:600px){h1{font-size:24px}.card{grid-template-columns:40px minmax(0,1fr);padding:10px}.sc{width:40px;height:40px;font-size:15px}.brand{font-size:15px}.ref{grid-template-columns:auto minmax(0,1fr)}.ref .ctl{grid-column:1/-1}}
@@ -1134,6 +1138,29 @@ function findBox(where) {
       <div class="bar" style="margin:8px 0 0">${q.length > 8 && !/^\d+$|10\.\d{4}/.test(q) ? `<button class="small" data-act="addTitle" data-v="${where}">목록에 없으면: "${esc(q.slice(0, 40))}${q.length > 40 ? '…' : ''}" 제목만으로 추가</button>` : ''}<span class="grow"></span><button class="ghost small" data-act="closeFind">검색 결과 닫기</button></div></div>` : ''}
   </div>`;
 }
+/* 체크한 레퍼런스를 지금 형식으로: 복사·미리보기 공용 */
+function refsOut() {
+  const L = refList().list.filter(e => e.use).map(e => fmtRef(e.x, UI.refStyle));
+  const raw = /bibtex|ris/.test(UI.refStyle), num = UI.refNum && !raw;
+  const t = L.map((r, i) => (num ? `${i + 1}. ` : '') + r.t).join(raw ? '\n\n' : '\n');
+  const h = raw ? null : L.map((r, i) => `<p>${num ? `${i + 1}. ` : ''}${r.h}</p>`).join('');
+  return { L, raw, num, t, h };
+}
+function openRefPreview() {
+  const o = refsOut(), m = $('#modal'), sc = m.querySelector('.pv')?.scrollTop || 0;
+  m.innerHTML = `<div class="dlg wide" role="dialog" aria-label="레퍼런스 미리보기"><h2>레퍼런스 미리보기 <span class="small mute">${o.L.length}편 · ${esc(STYLES[UI.refStyle])}</span></h2>
+    <div class="bar">
+      <select id="pvStyle" style="max-width:220px" aria-label="형식">${Object.entries(STYLES).map(([k, v]) => `<option value="${k}" ${UI.refStyle === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      ${o.raw ? '' : `<label class="src"><input type="checkbox" id="pvNum" ${UI.refNum ? 'checked' : ''}>번호 붙이기</label>`}
+      <span class="grow"></span><button class="pri" data-act="copyRefs" ${o.L.length ? '' : 'disabled'}>복사</button><button data-act="closeModal">닫기</button>
+    </div>
+    ${o.L.length ? (o.raw ? `<pre class="pv">${esc(o.t)}</pre>`
+      : `<div class="pv ${o.num ? 'num' : 'hang'}">${o.L.map((r, i) => `<p>${o.num ? `<span class="n">${i + 1}.</span>` : ''}<span>${r.h}</span></p>`).join('')}</div>`)
+      : '<div class="mute">체크(☑)한 레퍼런스가 없어요.</div>'}
+    <div class="small mute" style="margin-top:8px">${ALPHA.has(UI.refStyle) ? 'APA · Chicago · Harvard 는 첫 저자 성 알파벳순으로 정렬돼요. ' : ''}${o.raw ? 'EndNote·Zotero 등에 가져오기용 형식이에요.' : '복사하면 Word·한글에 기울임꼴(저널명 등)까지 그대로 붙여넣어져요.'}</div></div>`;
+  m.hidden = false;
+  const pv = m.querySelector('.pv'); if (pv) pv.scrollTop = sc;
+}
 function refsView() {
   const p = curProj(), g = curGroup(), subs = subsOf(g.id);
   const { all, sub, list } = refList();
@@ -1149,6 +1176,7 @@ function refsView() {
     <label class="src"><input type="checkbox" id="refNum" ${UI.refNum ? 'checked' : ''}>번호 붙이기</label>
     <span class="grow"></span>
     ${miss ? `<button data-act="fillRefs">서지정보 채우기 (${miss}편)</button>` : ''}
+    <button data-act="refPreview" ${use.length ? "" : "disabled"}>👁 미리보기</button>
     <button class="pri" data-act="copyRefs" ${use.length ? '' : 'disabled'}>☑ 체크한 ${use.length}편 복사</button>
   </div>
   <div class="info">${p ? '이 세부 프로젝트에서 ⭐한 논문이에요.' : `세부 프로젝트에서 ⭐한 논문을 한곳에 모았어요.${dup ? ` 여러 세부 프로젝트에 겹친 ${dup}편은 하나로 합쳤어요.` : ''} 여기서 정한 순서와 ☑는 큰 프로젝트 전체 목록에 따로 저장돼요.`} ${alpha ? 'APA · Chicago · Harvard 는 첫 저자 성 알파벳순이 규칙이라 자동으로 정렬해요.' : sub ? '순서를 바꾸려면 "전체"를 눌러 주세요.' : '↑↓ 로 순서(번호)를 바꿔요.'}${nMiss ? ` <span class="warn">⚠ ${nMiss}편은 정보가 부족해요 — ✏️ 정보 수정에서 입력하면 바로 고쳐져요</span>` : ''}</div>
@@ -1445,13 +1473,8 @@ document.addEventListener('click', async e => {
     case 'up': moveRef(id, -1); break;
     case 'down': moveRef(id, 1); break;
     case 'copy1': { const x = refEntries().find(e => e.copies.some(c => c.key === id))?.x || findP(id); if (x) { const r = fmtRef(x, UI.refStyle); copyText(r.t, r.h); } break; }
-    case 'copyRefs': {
-      const L = refList().list.filter(e => e.use).map(e => fmtRef(e.x, UI.refStyle));
-      const raw = /bibtex|ris/.test(UI.refStyle);
-      const t = L.map((r, i) => (UI.refNum && !raw ? `${i + 1}. ` : '') + r.t).join(raw ? '\n\n' : '\n');
-      const h = raw ? null : L.map((r, i) => `<p>${UI.refNum ? `${i + 1}. ` : ''}${r.h}</p>`).join('');
-      copyText(t, h); break;
-    }
+    case 'copyRefs': { const o = refsOut(); copyText(o.t, o.h); break; }
+    case 'refPreview': openRefPreview(); break;
     case 'find': {
       if (!g) break;
       const q = ($('#findQ')?.value || '').trim(); if (!q) break;
@@ -1592,6 +1615,8 @@ document.addEventListener('change', e => {
   if (t.id === 'range') { UI.range = t.value; UI.shown = 30; render(); }
   if (t.id === 'refStyle') { UI.refStyle = t.value; render(); }
   if (t.id === 'refNum') { UI.refNum = t.checked; render(); }
+  if (t.id === 'pvStyle') { UI.refStyle = t.value; render(); openRefPreview(); }
+  if (t.id === 'pvNum') { UI.refNum = t.checked; render(); openRefPreview(); }
   if (t.id === 'findTarget') UI.findTarget = t.value;
   if (draft && t.id && t.id.startsWith('f_') && t.tagName === 'SELECT') draft.f[t.id.slice(2)] = t.value;
   if (t.dataset.tagren != null) { const o = t.dataset.tagren, v = t.value.trim().slice(0, 30); if (v && v !== o) { const ps = allPapers().filter(x => (x.tags || []).includes(o)); for (const x of ps) { x.tags = [...new Set(x.tags.map(z => z === o ? v : z))]; touch(x); } if (UI.tagF === o) UI.tagF = v; commit(); } }
