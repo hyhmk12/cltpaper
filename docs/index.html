@@ -339,7 +339,8 @@ async function ghFail(r, stage) {
   let msg = ''; try { const j = await r.clone().json(); msg = j.message || ''; } catch (e) { try { msg = (await r.text()).slice(0, 200); } catch (e2) {} }
   const rl = r.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(msg);
   const ko = rl ? 'GitHub 요청 한도에 걸렸어요. 몇 분 뒤 다시 시도돼요' : ghErr(r.status);
-  return new Error(`${ko} — [${stage}] HTTP ${r.status}${msg ? ': ' + msg : ''}`);
+  const exp = (r.headers.get('github-authentication-token-expiration') || '').slice(0, 10), need = r.headers.get('x-accepted-github-permissions') || '';
+  return new Error(`${ko} — [${stage}] HTTP ${r.status}${msg ? ': ' + msg : ''}${exp ? ` · 이 앱이 쓰는 토큰의 만료일: ${exp}` : ''}${need ? ` · 필요한 권한: ${need}` : ''}`);
 }
 async function ghPull() {
   const r = await fetch(ghUrl(), { headers: ghH(), cache: 'no-store' });
