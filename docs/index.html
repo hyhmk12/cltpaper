@@ -2042,6 +2042,47 @@ function openManager() {
 }
 
 /* ============ 설정 창 ============ */
+/* 다른 컴퓨터 연결 링크 — 토큰·키를 비밀번호로 잠가서(AES-GCM, PBKDF2) 링크 #connect= 뒤에 담음. #뒤는 서버로 안 가요 */
+const LINK_KEYS = ['ghRepo', 'ghToken', 'gmKey', 'gmModel', 'ncbiKey', 'oaKey'];
+const b64u = u8 => btoa(String.fromCharCode(...u8)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function linkKey(pin, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function makeLink(pin, withAi) {
+  const data = {}; for (const k of LINK_KEYS) if (CFG[k] && (withAi || k.startsWith('gh'))) data[k] = CFG[k];
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await linkKey(pin, salt), new TextEncoder().encode(JSON.stringify(data))));
+  return location.origin + location.pathname + '#connect=' + b64u(new Uint8Array([...salt, ...iv, ...ct]));
+}
+async function openLink(code, pin) {
+  const all = unb64u(code), salt = all.slice(0, 16), iv = all.slice(16, 28), ct = all.slice(28);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, await linkKey(pin, salt), ct);
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+function openLinkMaker() {
+  const m = $('#modal');
+  m.innerHTML = `<div class="dlg" role="dialog" aria-label="다른 컴퓨터 연결 링크"><h2>🔗 다른 컴퓨터 연결 링크</h2>
+    <p class="small">이 링크를 다른 컴퓨터에서 열고 아래 비밀번호를 넣으면, 동기화가 바로 연결되고 논문·판단·메모가 그대로 내려와요. 토큰을 다시 만들 필요가 없어요.</p>
+    <div class="form">
+      <label>비밀번호 <span>6자 이상 · 링크를 열 때 한 번 입력해요 (어디에도 저장되지 않아요)</span><input id="lk_pin" type="password" autocomplete="new-password"></label>
+      <label class="src"><input type="checkbox" id="lk_ai" checked>Gemini·NCBI 키도 같이 옮기기</label>
+      <div class="bar" style="margin:0"><button class="pri" data-act="linkGo">링크 만들기</button></div>
+      <div id="lk_out"></div>
+    </div>
+    <p class="small mute">링크 안의 토큰은 비밀번호로 잠겨 있어요. 그래도 비밀번호는 링크와 <b>같은 곳에 적지 마세요</b> (예: 링크는 카톡 "나와의 채팅", 비밀번호는 머릿속에).</p>
+    <div class="bar"><span class="grow"></span><button data-act="closeModal">닫기</button></div></div>`;
+  m.hidden = false; setTimeout(() => $('#lk_pin')?.focus(), 0);
+}
+function askConnect(code) {
+  const m = $('#modal');
+  m.innerHTML = `<div class="dlg" role="dialog" aria-label="이 컴퓨터 연결"><h2>🔗 이 컴퓨터 연결하기</h2>
+    <p class="small">다른 컴퓨터에서 만든 연결 링크로 열었어요. 그때 정한 비밀번호를 넣으면 동기화가 연결되고 데이터가 내려와요.</p>
+    <div class="form"><label>비밀번호<input id="cn_pin" type="password" autocomplete="off"></label><div id="cn_err" class="warn small" hidden></div></div>
+    <div class="bar" style="margin-top:10px"><span class="grow"></span><button data-act="closeModal">나중에</button><button class="pri" data-act="connectGo" data-id="${esc(code)}">연결하기</button></div></div>`;
+  m.hidden = false; setTimeout(() => $('#cn_pin')?.focus(), 0);
+}
 function openSettings() {
   const m = $('#modal');
   m.innerHTML = `<div class="dlg" role="dialog" aria-label="설정"><h2>설정</h2>
@@ -2049,6 +2090,7 @@ function openSettings() {
     <h3>기기 간 동기화 (GitHub 비공개 저장소)</h3>
     <label>저장소 <span>예: hyhmk12/cltpaper-data (비공개 저장소)</span><input id="s_ghRepo" value="${esc(CFG.ghRepo || 'hyhmk12/cltpaper-data')}" placeholder="hyhmk12/cltpaper-data"></label>
     <label>토큰 <span>Fine-grained token · 이 저장소만 · Contents 읽기/쓰기</span><input id="s_ghToken" type="password" value="${esc(CFG.ghToken || '')}" autocomplete="off"></label>
+    ${ghOn() ? `<div class="bar" style="margin:0"><button data-act="linkMake">🔗 다른 컴퓨터 연결 링크 만들기</button><span class="small mute">다른 컴퓨터는 이 링크와 비밀번호만으로 연결돼요</span></div>` : `<p class="small mute">다른 컴퓨터에서 이미 연결했다면, 그 컴퓨터의 설정 → "다른 컴퓨터 연결 링크"로 만든 링크를 여기서 열면 돼요.</p>`}
     <h3>AI (Gemini, 필요할 때만 사용)</h3>
     <label>Gemini API 키 <span>aistudio.google.com 에서 발급</span><input id="s_gmKey" type="password" value="${esc(CFG.gmKey || '')}" autocomplete="off"></label>
     <label>모델<div class="bar" style="margin:0"><select id="s_gmModel" style="flex:1"><option value="${esc(CFG.gmModel || GM_DEFAULT)}">${esc(CFG.gmModel || GM_DEFAULT)}</option></select><button data-act="loadModels" type="button">목록 불러오기</button></div></label>
@@ -2103,6 +2145,24 @@ document.addEventListener('click', async e => {
       const gg = DB.groups[id]; if (!gg) break; const subs = subsOf(id), n = subs.reduce((a, s) => a + papersOf(s.id).length, 0);
       if (!confirm(subs.length ? `"${gg.name}"와 세부 프로젝트 ${subs.length}개, 논문 ${n}편을 모두 삭제할까요?` : `"${gg.name}"을 삭제할까요?`)) break;
       subs.forEach(delProject); gg.deleted = true; touch(gg); if (UI.gid === id) { UI.gid = null; UI.pid = null; } commit(); openManager(); break;
+    }
+    case 'linkMake': openLinkMaker(); break;
+    case 'linkGo': {
+      const pin = $('#lk_pin').value; if (pin.length < 6) { toast('비밀번호는 6자 이상으로 정해 주세요'); break; }
+      const url = await makeLink(pin, $('#lk_ai').checked);
+      $('#lk_out').innerHTML = `<label>연결 링크<textarea id="lk_url" rows="3" readonly>${esc(url)}</textarea></label><div class="bar" style="margin:0"><button class="pri" data-act="linkCopy">링크 복사</button><span class="small mute">다른 컴퓨터에서 이 링크를 열고 비밀번호를 넣으세요</span></div>`;
+      break;
+    }
+    case 'linkCopy': copyText($('#lk_url').value); break;
+    case 'connectGo': {
+      const pin = $('#cn_pin').value, err = $('#cn_err');
+      try {
+        const d = await openLink(id, pin);
+        for (const k of LINK_KEYS) if (d[k]) CFG[k] = d[k];
+        saveCfg(); history.replaceState(null, '', location.pathname);
+        $('#modal').hidden = true; META.sha = null; META.dirty = true; toast('연결했어요. 데이터를 받아오는 중…', 5000); sync();
+      } catch (e2) { err.hidden = false; err.textContent = '비밀번호가 맞지 않거나 링크가 잘렸어요. 다시 확인해 주세요.'; }
+      break;
     }
     case 'mergeProjOpen': openMergeProj(); break;
     case 'mergeProjGo': {
@@ -2436,6 +2496,7 @@ document.addEventListener('keydown', e => {
     else addNewTag(inp);
     return;
   }
+  if (e.key === 'Enter' && (e.target.id === 'cn_pin' || e.target.id === 'lk_pin')) { e.preventDefault(); document.querySelector(e.target.id === 'cn_pin' ? '[data-act="connectGo"]' : '[data-act="linkGo"]')?.click(); return; }
   if (e.key === 'Enter' && e.target.id === 'findQ') { e.preventDefault(); document.querySelector('[data-act="find"]')?.click(); }
 });
 
@@ -2695,6 +2756,7 @@ function snowMoveOne(x) {
 (async () => {
   try { const d = await idb.get('db'); if (d && d.projects) DB = d; DB.groups = DB.groups || {}; const m = await idb.get('meta'); if (m) META = m; } catch (e) { console.warn(e); }
   if (!snowInit()) UI.home = true;
+  const cm = location.hash.match(/^#connect=([A-Za-z0-9_-]+)/); if (cm) setTimeout(() => askConnect(cm[1]), 0);
   window.addEventListener("hashchange", () => { if (/^#snow=/.test(location.hash)) snowInit(); });
   render();
   if (ghOn()) sync(); else setSync('', '동기화 꺼짐');
