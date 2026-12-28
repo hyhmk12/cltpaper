@@ -1990,21 +1990,32 @@ function ruleHit(r, x) {   // 단어 조건: 하나라도 들어 있으면 (단�
   }
   return '';
 }
-const RULE_SCHEMA = { type: 'OBJECT', properties: { results: { type: 'ARRAY', items: { type: 'OBJECT', properties: { n: { type: 'INTEGER' }, match: { type: 'BOOLEAN' }, why: { type: 'STRING' } }, required: ['n', 'match', 'why'] } } }, required: ['results'] };
+// v2: "~가 없으면 제외" 같은 부정형 조건을 AI가 거꾸로 읽던 문제 — 근거를 먼저 쓰게 하고, 결론을 제외/유지/애매 로 받음. v1 결과는 다시 확인
+const RULE_SCHEMA = { type: 'OBJECT', properties: { results: { type: 'ARRAY', items: { type: 'OBJECT', properties: { n: { type: 'INTEGER' }, evidence: { type: 'STRING' }, verdict: { type: 'STRING', enum: ['제외', '유지', '애매'] }, why: { type: 'STRING' } }, required: ['n', 'evidence', 'verdict', 'why'], propertyOrdering: ['n', 'evidence', 'verdict', 'why'] } } }, required: ['results'] };
+const rAi = (x, id) => { const o = x.ruleAi?.[id]; return o && o.v === 2 ? o : null; };
 async function ruleAiRun(p, r, N) {
-  const todo = papersOf(p.id).filter(x => x.label == null && !(x.ruleAi || {})[r.id]).slice(0, N);
+  const todo = papersOf(p.id).filter(x => x.label == null && !rAi(x, r.id)).slice(0, N);
   if (!todo.length) return 0;
   aiRun = { stop: false, msg: '' }; let done = 0;
   try {
     for (let i = 0; i < todo.length && !aiRun.stop; i += 10) {
       const ch = todo.slice(i, i + 10);
       aiRun.msg = `🤖 제외 조건 확인 중… ${done}/${todo.length}편`; prog(aiRun.msg);
-      const res = await gemini(`체계적 문헌고찰 선별 보조. 아래 각 논문이 이 "제외 조건"에 해당하는지 제목·초록만 보고 판단하라.
+      const res = await gemini(`체계적 문헌고찰 선별 보조. 사용자가 정한 "제외 조건"을 아래 각 논문에 적용해서, 이 조건 때문에 논문을 빼야 하는지 제목·초록만 보고 판단하라.
 제외 조건: ${r.text}
-- 초록에 분명한 근거가 있을 때만 match=true. 애매하거나 정보가 없으면 false.
-- why 는 한국어 한 문장, 초록 근거로.
+순서대로 채워라.
+1) evidence: 조건과 관련된 초록 내용을 짧게 (예: 이 논문이 어떤 변수·대상·설계를 다루는지).
+2) verdict: 조건을 적용한 최종 결론.
+   - "제외" = 조건에 해당하므로 빼야 함
+   - "유지" = 조건에 해당하지 않으므로 남겨야 함
+   - "애매" = 초록만으로는 판단할 수 없음
+3) why: 결론의 이유, 한국어 한 문장. verdict 와 모순되면 안 된다.
+주의: 조건이 "~가 없으면 제외", "~가 아니면 제외"처럼 부정형이면 — 그 내용이 초록에 있으면 "유지", 분명히 없으면 "제외"다.
+예) 조건 "우울이나 불안이 변수에 없으면 제외" + 초록이 우울을 결과변수로 다룸 → "유지".
+예) 같은 조건 + 초록이 흡연과 수면만 다루고 우울·불안이 전혀 없음 → "제외".
+분명한 근거가 없으면 "제외"라고 하지 말고 "애매"로.
 ${ch.map((x, j) => `#${j + 1}\n제목: ${x.title}\n초록: ${String(x.abstract || '(초록 없음)').slice(0, 1500)}`).join('\n\n')}`, RULE_SCHEMA);
-      for (const o of res.results || []) { const x = ch[(+o.n || 0) - 1]; if (!x) continue; x.ruleAi = { ...(x.ruleAi || {}), [r.id]: { m: !!o.match, why: String(o.why || '') } }; touch(x); done++; }
+      for (const o of res.results || []) { const x = ch[(+o.n || 0) - 1]; if (!x) continue; x.ruleAi = { ...(x.ruleAi || {}), [r.id]: { m: o.verdict === '제외', u: o.verdict === '애매', why: String(o.why || ''), ev: String(o.evidence || ''), v: 2 } }; touch(x); done++; }
       commit({ quiet: true });
       if (i + 10 < todo.length && !aiRun.stop) await sleep(4500);
     }
@@ -2013,7 +2024,7 @@ ${ch.map((x, j) => `#${j + 1}\n제목: ${x.title}\n초록: ${String(x.abstract |
 }
 function ruleCands(p, r) {
   const ps = papersOf(p.id).filter(x => x.label == null);
-  if (r.kind === 'ai') return ps.filter(x => x.ruleAi?.[r.id]?.m).map(x => ({ x, why: x.ruleAi[r.id].why }));
+  if (r.kind === 'ai') return ps.filter(x => rAi(x, r.id)?.m).map(x => ({ x, why: rAi(x, r.id).why }));
   return ps.map(x => ({ x, why: ruleHit(r, x) })).filter(o => o.why);
 }
 let ruleView = null;
@@ -2023,7 +2034,7 @@ function ruleSus(e) {   // 이 논문이 걸린 제외 조건들 [{r, why}] — 
   const out = [];
   for (const c of e.copies) for (const r of DB.projects[c.pid]?.exRules || []) {
     if (out.some(o => o.r.id === r.id)) continue;
-    const why = r.kind === 'ai' ? (c.ruleAi?.[r.id]?.m ? c.ruleAi[r.id].why : '') : ruleHit(r, c);
+    const why = r.kind === 'ai' ? (rAi(c, r.id)?.m ? rAi(c, r.id).why : '') : ruleHit(r, c);
     if (why) out.push({ r, why });
   }
   return out;
@@ -2033,7 +2044,7 @@ function allRules() { const m = new Map(); for (const s of scopeSubs()) for (con
 function ruleBar(base) {
   const rules = allRules(); if (!rules.length) return '';
   const p = curProj(), sel = UI.ruleF ? rules.find(r => r.id === UI.ruleF) : null;
-  const notAi = sel && sel.kind === 'ai' && p ? papersOf(p.id).filter(x => x.label == null && !(x.ruleAi || {})[sel.id]).length : 0;
+  const notAi = sel && sel.kind === 'ai' && p ? papersOf(p.id).filter(x => x.label == null && !rAi(x, sel.id)).length : 0;
   return `<div class="bar rulebar"><div class="chips scroll"><span class="small" style="align-self:center;flex:none"><b>🚫 제외 조건 의심</b></span>
     <button class="chip sx ${UI.ruleF === '*' ? 'on' : ''}" data-act="ruleF" data-id="*">전체 ${base.filter(e => ruleF(e, '*')).length}</button>
     ${rules.map(r => `<button class="chip sx ${UI.ruleF === r.id ? 'on' : ''}" data-act="ruleF" data-id="${esc(r.id)}">${r.kind === 'ai' ? '🤖 ' : ''}${esc(ruleName(r).slice(0, 30))} ${base.filter(e => ruleF(e, r.id)).length}</button>`).join('')}
