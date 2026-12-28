@@ -369,11 +369,21 @@ async function ghPush(sha) {
 let syncing = false, syncAgain = false, syncT;
 function scheduleSync(ms = 3000) { if (!ghOn()) return; if (Object.keys(DB.papers || {}).length > 2000) ms = Math.max(ms, 15000); clearTimeout(syncT); syncT = setTimeout(sync, ms); }   // 논문이 많으면 data.json이 커서, 연달아 누를 때마다 올리지 않고 잠시 모았다가 한 번에
 function setSync(cls, txt) { const b = $('#syncBtn'); b.className = 'sync ' + cls; b.textContent = txt; }
+let repoOk = '';   // 공개 저장소로 연구 데이터가 올라가지 않게 — 저장소가 비공개인지 한 번 확인
+async function ghCheckPrivate() {
+  if (repoOk === CFG.ghRepo) return;
+  const rr = await fetch(ghUrl().replace(/\/contents\/.*/, ''), { headers: ghH(), cache: 'no-store' });
+  if (!rr.ok) throw await ghFail(rr, '저장소 확인');
+  const j = await rr.json();
+  if (!j.private) throw new Error(`"${j.full_name}"은(는) 공개 저장소라서 동기화를 멈췄어요 (누구나 볼 수 있어요). 설정 → 저장소를 비공개 저장소(예: hyhmk12/cltpaper-data)로 바꿔 주세요.`);
+  repoOk = CFG.ghRepo;
+}
 async function sync() {
   if (!ghOn()) { setSync('', '동기화 꺼짐'); return; }
   if (syncing) { syncAgain = true; return; }
-  syncing = true; setSync('busy', '동기화 중…');
+  syncing = true; setSync('busy', Object.keys(DB.papers || {}).length ? '동기화 중…' : '데이터 받는 중… (처음엔 1~2분)');
   try {
+    await ghCheckPrivate();
     for (let i = 0; i < 3; i++) {
       const r = await ghPull();
       if (r.data && r.sha !== META.sha) { DB = merge(DB, r.data); await persist(); safeRender(); }
@@ -2124,7 +2134,7 @@ function openSettings() {
     <h3>기기 간 동기화 (GitHub 비공개 저장소)</h3>
     <label>저장소 <span>예: hyhmk12/cltpaper-data (비공개 저장소)</span><input id="s_ghRepo" value="${esc(CFG.ghRepo || 'hyhmk12/cltpaper-data')}" placeholder="hyhmk12/cltpaper-data"></label>
     <label>토큰 <span>Fine-grained token · 이 저장소만 · Contents 읽기/쓰기</span><input id="s_ghToken" type="password" value="${esc(CFG.ghToken || '')}" autocomplete="off"></label>
-    ${ghOn() ? `<div class="bar" style="margin:0"><button data-act="linkMake">🔗 다른 컴퓨터 연결 링크 만들기</button><span class="small mute">다른 컴퓨터는 이 링크와 비밀번호만으로 연결돼요</span></div>` : `<p class="small mute">다른 컴퓨터에서 이미 연결했다면, 그 컴퓨터의 설정 → "다른 컴퓨터 연결 링크"로 만든 링크를 여기서 열면 돼요.</p>`}
+    ${ghOn() ? `<div class="bar" style="margin:0"><button data-act="linkMake">🔗 다른 컴퓨터 연결 링크 만들기</button><span class="small mute">다른 컴퓨터는 이 링크와 비밀번호만으로 연결돼요</span></div>` : `<label>연결 링크 붙여넣기 <span>다른 컴퓨터의 설정 → "연결 링크 만들기"로 만든 링크. 토큰 대신 이것만 붙여 넣어도 돼요</span><input id="s_link" placeholder="https://hyhmk12.github.io/cltpaper/#connect=…" autocomplete="off"></label><div class="bar" style="margin:0"><button data-act="linkPaste">🔗 이 링크로 연결하기</button></div>`}
     <h3>AI (Gemini, 필요할 때만 사용)</h3>
     <label>Gemini API 키 <span>aistudio.google.com 에서 발급</span><input id="s_gmKey" type="password" value="${esc(CFG.gmKey || '')}" autocomplete="off"></label>
     <label>모델<div class="bar" style="margin:0"><select id="s_gmModel" style="flex:1"><option value="${esc(CFG.gmModel || GM_DEFAULT)}">${esc(CFG.gmModel || GM_DEFAULT)}</option></select><button data-act="loadModels" type="button">목록 불러오기</button></div></label>
@@ -2188,13 +2198,14 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'linkCopy': copyText($('#lk_url').value); break;
+    case 'linkPaste': { const cm = ($('#s_link').value || '').match(/connect=([A-Za-z0-9_-]+)/); if (!cm) { toast('연결 링크가 아니에요. #connect= 가 들어 있는 링크 전체를 붙여 넣어 주세요'); break; } askConnect(cm[1]); break; }
     case 'connectGo': {
       const pin = $('#cn_pin').value, err = $('#cn_err');
       try {
         const d = await openLink(id, pin);
         for (const k of LINK_KEYS) if (d[k]) CFG[k] = d[k];
         saveCfg(); history.replaceState(null, '', location.pathname);
-        $('#modal').hidden = true; META.sha = null; META.dirty = true; toast('연결했어요. 데이터를 받아오는 중…', 5000); sync();
+        $('#modal').hidden = true; META.sha = null; META.dirty = Object.keys(DB.papers || {}).length > 0; toast('연결했어요. 데이터를 받아오는 중…', 5000); sync();
       } catch (e2) { err.hidden = false; err.textContent = '비밀번호가 맞지 않거나 링크가 잘렸어요. 다시 확인해 주세요.'; }
       break;
     }
