@@ -333,19 +333,26 @@ function merge(a, b) {
 const ghOn = () => !!(CFG.ghRepo && CFG.ghToken);
 const ghUrl = () => `https://api.github.com/repos/${CFG.ghRepo.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '')}/contents/${encodeURIComponent(CFG.ghPath || 'data.json')}`;
 const ghH = acc => ({ Authorization: 'Bearer ' + CFG.ghToken.trim(), Accept: acc || 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' });
-const ghErr = s => s === 401 ? '토큰이 맞지 않거나 만료됐어요' : s === 403 ? '토큰에 이 저장소 쓰기 권한이 없어요' : s === 404 ? '저장소를 찾을 수 없어요 (이름·토큰 권한 확인)' : 'GitHub 오류 ' + s;
+const ghErr = s => s === 401 ? '토큰이 맞지 않거나 만료됐어요' : s === 403 ? 'GitHub가 거절했어요' : s === 404 ? '저장소를 찾을 수 없어요 (이름·토큰 권한 확인)' : 'GitHub 오류 ' + s;
+/* GitHub가 돌려준 실제 이유를 그대로 보여 줌 (어느 단계·상태 코드·메시지) */
+async function ghFail(r, stage) {
+  let msg = ''; try { const j = await r.clone().json(); msg = j.message || ''; } catch (e) { try { msg = (await r.text()).slice(0, 200); } catch (e2) {} }
+  const rl = r.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(msg);
+  const ko = rl ? 'GitHub 요청 한도에 걸렸어요. 몇 분 뒤 다시 시도돼요' : ghErr(r.status);
+  return new Error(`${ko} — [${stage}] HTTP ${r.status}${msg ? ': ' + msg : ''}`);
+}
 async function ghPull() {
   const r = await fetch(ghUrl(), { headers: ghH(), cache: 'no-store' });
   if (r.status === 404) {
     const rr = await fetch(ghUrl().replace(/\/contents\/.*/, ''), { headers: ghH(), cache: 'no-store' });
-    if (!rr.ok) throw new Error(ghErr(rr.status));
+    if (!rr.ok) throw await ghFail(rr, '저장소 확인');
     return { sha: null, data: null };
   }
-  if (!r.ok) throw new Error(ghErr(r.status));
+  if (!r.ok) throw await ghFail(r, '받기');
   const j = await r.json();
   let txt;
   if (j.content && j.encoding === 'base64') txt = b64dec(j.content);
-  else { const r2 = await fetch(ghUrl(), { headers: ghH('application/vnd.github.raw+json'), cache: 'no-store' }); if (!r2.ok) throw new Error(ghErr(r2.status)); txt = await r2.text(); }
+  else { const r2 = await fetch(ghUrl(), { headers: ghH('application/vnd.github.raw+json'), cache: 'no-store' }); if (!r2.ok) throw await ghFail(r2, '받기(큰 파일)'); txt = await r2.text(); }
   return { sha: j.sha, data: JSON.parse(txt) };
 }
 async function ghPush(sha) {
@@ -353,7 +360,7 @@ async function ghPush(sha) {
   if (sha) body.sha = sha;
   const r = await fetch(ghUrl(), { method: 'PUT', headers: { ...ghH(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (r.status === 409 || r.status === 422) return null;
-  if (!r.ok) throw new Error(ghErr(r.status));
+  if (!r.ok) throw await ghFail(r, '올리기');
   return (await r.json()).content.sha;
 }
 let syncing = false, syncAgain = false, syncT;
