@@ -28,7 +28,7 @@ You are helping a researcher run literature reviews, including systematic review
 
    Never change these. Never copy the token or keys anywhere, including chat, files, or notes. The app refuses to sync to a public repository on purpose.
 6. **Notes (`메모`) and labels (`라벨`) are the user's own work.** Add to them only if asked. Never overwrite or delete them.
-7. **One device at a time.** Data syncs through one file (about 17 MB). If the user is editing on another device, wait until that device shows `저장됨 HH:MM` (saved to GitHub) before making many changes.
+7. **One device at a time.** Data syncs through one file (about 17 MB). If the user is editing on another device, wait until that device shows `✓ 저장됨 HH:MM` (saved to GitHub) before making many changes.
 8. **Gemini calls cost quota.** Run AI on a limited batch (50 or 100) first, check the quality with the user, then run the rest.
 
 ---
@@ -57,7 +57,7 @@ You are helping a researcher run literature reviews, including systematic review
 |---|---|
 | `🏠 홈` | Home: overview cards for all groups. |
 | Group tabs, `+ 큰 프로젝트` | Switch group, or create one. |
-| `저장됨 HH:MM · 포함 N/제외 N` / `저장 대기 중…` / `동기화 중…` / `데이터 받는 중…` / `저장 안 됨 · 동기화 실패` | Sync status. The time is when GitHub last **actually stored** the data, not when it was last checked (hover to see both). `저장 대기 중…` means changes are not on GitHub yet: do not close the page. Click to sync now. Before screening, check that the include/exclude counts match the user's. |
+| `✓ 저장됨 HH:MM · 포함 N/제외 N` / `저장 대기 중…` / `동기화 중…` / `데이터 받는 중…` / `저장 안 됨 · 동기화 실패` | Sync status. The time is when GitHub last **actually stored** the data, not when it was last checked (hover to see both). `저장 대기 중…` means changes are not on GitHub yet: do not close the page. Click to sync now. If the label has no `✓` (or says `동기화됨`), the page is an **old version that can overwrite newer data**: reload it, or close it. Before screening, check that the include/exclude counts match the user's. |
 | `프로젝트 관리` | Rename, reorder, move, copy (`복사`) or delete projects. `🔗 합친 복사본 만들기` merges sub-projects into a new deduplicated copy. |
 | `설정` | Settings (sync, Gemini key/model, API keys). **Do not change** (see rule 5). |
 

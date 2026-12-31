@@ -393,6 +393,8 @@ async function ghFail(r, stage) {
   const exp = (r.headers.get('github-authentication-token-expiration') || '').slice(0, 10), need = r.headers.get('x-accepted-github-permissions') || '';
   return new Error(`${ko} — [${stage}] HTTP ${r.status}${msg ? ': ' + msg : ''}${exp ? ` · 이 앱이 쓰는 토큰의 만료일: ${exp}` : ''}${need ? ` · 필요한 권한: ${need}` : ''}`);
 }
+/* 받은 내용이 정말 그 번호(sha)의 파일인지 지문으로 확인. 번호는 최신인데 내용은 옛것(중간 캐시 등)이면,
+   합칠 게 없다고 착각하고 최신 판단을 덮어쓰게 되므로 절대 그대로 쓰지 않음 */
 async function ghPull() {
   const r = await fetch(ghUrl(), { headers: ghH(), cache: 'no-store' });
   if (r.status === 404) {
@@ -401,11 +403,15 @@ async function ghPull() {
     return { sha: null, data: null };
   }
   if (!r.ok) throw await ghFail(r, '받기');
-  const j = await r.json();
-  let txt;
-  if (j.content && j.encoding === 'base64') txt = b64dec(j.content);
-  else { const r2 = await fetch(ghUrl(), { headers: ghH('application/vnd.github.raw+json'), cache: 'no-store' }); if (!r2.ok) throw await ghFail(r2, '받기(큰 파일)'); txt = await r2.text(); }
-  return { sha: j.sha, data: JSON.parse(txt) };
+  const j = await r.json(), same = async b => await blobSha(b) === j.sha;
+  let buf = j.content && j.encoding === 'base64' ? Uint8Array.from(atob(j.content.replace(/\s/g, '')), c => c.charCodeAt(0)) : null;
+  if (!buf || !await same(buf)) {   // 큰 파일: 번호로 직접 받음 (번호가 같으면 내용도 항상 같음)
+    const r2 = await fetch(ghUrl().replace(/\/contents\/.*/, '') + '/git/blobs/' + j.sha, { headers: ghH('application/vnd.github.raw+json'), cache: 'no-store' });
+    if (!r2.ok) throw await ghFail(r2, '받기(큰 파일)');
+    buf = new Uint8Array(await r2.arrayBuffer());
+    if (!await same(buf)) throw new Error('GitHub에서 받은 내용이 최신 파일과 달라서 멈췄어요 (이 기기의 데이터로 덮어쓰지 않았어요) — [받기 확인]');
+  }
+  return { sha: j.sha, data: JSON.parse(new TextDecoder().decode(buf)) };
 }
 /* GitHub에 올리고, 돌려받은 파일 지문(sha)이 보낸 내용의 지문과 같은지 확인 → 같을 때만 저장된 것으로 봄 */
 async function blobSha(bytes) {
@@ -442,7 +448,7 @@ function showSync() {
   if (META.dirty) return setSync('busy', '저장 대기 중…', '바뀐 내용이 아직 GitHub에 올라가지 않았어요. 잠시 뒤 자동으로 올려요 (누르면 바로)\n' + last);
   const p = UI.home ? null : curProj(), g = UI.home ? null : curGroup(), ps = p ? papersOf(p.id) : g ? subsOf(g.id).flatMap(s => papersOf(s.id)) : [];
   const inc = ps.filter(x => x.label === 1).length, exc = ps.filter(x => x.label === 0).length;
-  setSync('ok', `저장됨 ${savedTxt(META.savedAt)}${p && innerWidth > 700 ? ` · 포함 ${inc}/제외 ${exc}` : ''}`, `${last}${syncChk ? '\n마지막으로 확인한 시각: ' + syncChk : ''}${ps.length ? `\n${(p || g).name}: 포함 ${inc} · 제외 ${exc} · 미선별 ${ps.length - inc - exc}` : ''}`);
+  setSync('ok', `✓ 저장됨 ${savedTxt(META.savedAt)}${(p || (g && subsOf(g.id).length === 1)) && innerWidth > 700 ? ` · 포함 ${inc}/제외 ${exc}` : ''}`, `${last}${syncChk ? '\n마지막으로 확인한 시각: ' + syncChk : ''}${ps.length ? `\n${(p || g).name}: 포함 ${inc} · 제외 ${exc} · 미선별 ${ps.length - inc - exc}` : ''}`);
 }
 let repoOk = '';   // 공개 저장소로 연구 데이터가 올라가지 않게 — 저장소가 비공개인지 한 번 확인
 async function ghCheckPrivate() {
